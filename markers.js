@@ -30,27 +30,40 @@ void main() {
   outColor = vec4(vColor, 1.0);
 }`;
 
-export function createMarkers(gl, positions, elevations) {
+export function createMarkers(gl) {
   const program = createProgram(gl, vertexSrc, fragmentSrc);
   const vao = gl.createVertexArray();
   gl.bindVertexArray(vao);
-  [[positions, 3], [elevations, 1]].forEach(([data, size], loc) => {
-    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
-    gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
+  const buffers = [3, 1].map((size, loc) => {
+    const buffer = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
     gl.enableVertexAttribArray(loc);
     gl.vertexAttribPointer(loc, size, gl.FLOAT, false, 0, 0);
+    return buffer;
   });
   gl.bindVertexArray(null);
 
   const uViewProj = gl.getUniformLocation(program, 'uViewProj');
   const uWaterLevel = gl.getUniformLocation(program, 'uWaterLevel');
+  let positions = new Float32Array(0);
+  let count = 0;
+
+  // 지역이 바뀔 때 마커 위치(메시 좌표)와 해발고도(m)를 교체
+  function setData(newPositions, elevations) {
+    positions = newPositions;
+    count = elevations.length;
+    [newPositions, elevations].forEach((data, i) => {
+      gl.bindBuffer(gl.ARRAY_BUFFER, buffers[i]);
+      gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
+    });
+  }
 
   function draw(viewProj, waterLevelMeters) {
     gl.useProgram(program);
     gl.uniformMatrix4fv(uViewProj, false, viewProj);
     gl.uniform1f(uWaterLevel, waterLevelMeters);
     gl.bindVertexArray(vao);
-    gl.drawArrays(gl.POINTS, 0, elevations.length);
+    gl.drawArrays(gl.POINTS, 0, count);
   }
 
   // 화면 좌표(x, y)에서 radius 픽셀 안의 가장 가까운 마커 번호, 없으면 -1
@@ -58,7 +71,7 @@ export function createMarkers(gl, positions, elevations) {
   function pick(viewProj, x, y, width, height, radius = 15) {
     const m = viewProj;
     let best = -1, bestDist = radius;
-    for (let i = 0; i < elevations.length; i++) {
+    for (let i = 0; i < count; i++) {
       const [px, py, pz] = positions.subarray(i * 3, i * 3 + 3);
       const w = m[3] * px + m[7] * py + m[11] * pz + m[15];
       if (w <= 0) continue; // 카메라 뒤쪽
@@ -70,5 +83,5 @@ export function createMarkers(gl, positions, elevations) {
     return best;
   }
 
-  return { draw, pick };
+  return { setData, draw, pick };
 }

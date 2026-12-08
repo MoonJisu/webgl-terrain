@@ -52,6 +52,7 @@ export function createCamera(canvas) {
     update,
     viewMatrix: () => lookAt(position, target, UP),
     position,
+    target,
     get dragged() { return moved > 3; }, // 3픽셀 넘게 움직였으면 클릭이 아니라 드래그
   };
 }

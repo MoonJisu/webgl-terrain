@@ -18,6 +18,21 @@ function lonLatToWorld(lon, lat, z) {
     return { x: Math.floor(w.x), y: Math.floor(w.y) };
   }
 
+// 위경도 경계가 3×3 타일 안에 모두 들어오는 가장 큰 줌과 그 중심
+export function fitBounds(minLon, minLat, maxLon, maxLat, maxZoom = 12) {
+  const lon = (minLon + maxLon) / 2, lat = (minLat + maxLat) / 2;
+  const margin = 8 / TILE; // 마커가 지형 가장자리에 붙지 않게 8픽셀 여유
+  for (let z = maxZoom; z > 0; z--) {
+    const c = lonLatToTile(lon, lat, z);
+    const nw = lonLatToWorld(minLon, maxLat, z), se = lonLatToWorld(maxLon, minLat, z);
+    if (nw.x >= c.x - 1 + margin && nw.y >= c.y - 1 + margin && se.x <= c.x + 2 - margin && se.y <= c.y + 2 - margin)
+      return { lon, lat, z };
+  }
+  return { lon, lat, z: 0 };
+}
+console.assert(fitBounds(129, 35, 129, 35).z === 12, 'fitBounds: 점 하나는 최대 줌');
+console.assert(fitBounds(129.36, 36.64, 129.48, 37.15).z < 11, 'fitBounds: 울진군 범위는 z11 3×3보다 큼');
+
 // 타일 PNG 한 장 → 높이 배열 (미터, 256×256)
 async function loadTile(z, x, y) {
   const res = await fetch(tileUrl(z, x, y));

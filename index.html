@@ -6,12 +6,22 @@
   <style>
     html, body { margin: 0; height: 100%; overflow: hidden; background: #000; }
     canvas { display: block; width: 100%; height: 100%; }
-    #panel, #stats, #popup {
+    #panel, #region-panel, #side, #popup {
         position: fixed; padding: 8px 12px; border-radius: 8px;
         background: rgba(0, 0, 0, 0.6); color: #fff; font: 14px system-ui;
     }
     #panel { left: 16px; bottom: 16px; }
-    #stats { right: 16px; top: 16px; line-height: 1.6; }
+    #region-panel { left: 16px; top: 16px; }
+    #region-panel select { font: inherit; margin-left: 6px; }
+    #side {
+        right: 16px; top: 16px; bottom: 16px; width: min(320px, 40vw);
+        display: flex; flex-direction: column; gap: 8px;
+    }
+    #side .stats { line-height: 1.6; }
+    #side h2 { margin: 0; font-size: 13px; font-weight: 600; opacity: 0.8; }
+    #shelter-list { list-style: none; margin: 0; padding: 0; overflow-y: auto; flex: 1; }
+    #shelter-list li { padding: 6px 0; border-top: 1px solid rgba(255, 255, 255, 0.15); }
+    #shelter-list .meta { font-size: 12px; opacity: 0.75; white-space: pre-line; }
     #popup {
         white-space: pre-line; pointer-events: none;
         transform: translate(-50%, calc(-100% - 12px)); /* 클릭 지점 위에 표시 */
@@ -21,14 +31,23 @@
 </head>
 <body>
   <canvas id="c"></canvas>
+  <div id="region-panel">
+    <label for="region">지역</label>
+    <select id="region"></select>
+    <span id="loading" hidden></span>
+  </div>
   <div id="panel">
     <label for="level">수위 <output id="level-value">0.0m</output></label>
     <input id="level" type="range" min="-1" max="30" step="0.1" value="0">
   </div>
-  <div id="stats">
-    <div>침수 면적 <b id="stat-area">0.0</b> km²</div>
-    <div>침수 대피소 <b id="stat-flooded">0</b> / <span id="stat-total">0</span></div>
-    <div>위험 대피소 <b id="stat-warning">0</b></div>
+  <div id="side">
+    <div class="stats">
+      <div>침수 면적 <b id="stat-area">0.0</b> km²</div>
+      <div>침수 대피소 <b id="stat-flooded">0</b> / <span id="stat-total">0</span></div>
+      <div>위험 대피소 <b id="stat-warning">0</b></div>
+    </div>
+    <h2>대피소 (해발고도 낮은 순)</h2>
+    <ul id="shelter-list"></ul>
   </div>
   <div id="popup" hidden></div>
   <script type="module" src="main.js"></script>
