@@ -4,6 +4,7 @@ import java.util.List;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.web.bind.annotation.CrossOrigin;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -11,6 +12,7 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 
 @RestController
+@CrossOrigin(origins = "http://localhost:8000") // shortcut: 개발 서버만 허용, 배포할 때 프론트 주소 추가
 @RequestMapping("/api/shelters")
 public class ShelterController {
 	// 프론트(flood.js)의 WARNING_MARGIN과 같은 값: 물까지 이보다 더 남아야 안전
@@ -22,8 +24,16 @@ public class ShelterController {
 		this.jdbc = jdbc;
 	}
 
-	public record Shelter(long id, String name, double lat, double lon, double elevation, Integer capacity,
-			String address) {}
+	public record Shelter(long id, String name, String region, double lat, double lon, double elevation,
+			Integer capacity, String address) {}
+
+	// 주소 앞부분으로 만든 지역 이름: "부산광역시", "경상북도 포항시"처럼 광역시는 시도만, 나머지는 시도 + 시군
+	private static final String COLUMNS = """
+			id, name,
+			CASE WHEN split_part(address, ' ', 1) LIKE '%광역시' THEN split_part(address, ' ', 1)
+			     ELSE split_part(address, ' ', 1) || ' ' || split_part(address, ' ', 2) END AS region,
+			lat, lon, elevation, capacity, address
+			""";
 
 	public record NearShelter(long id, String name, double lat, double lon, double elevation, Integer capacity,
 			String address, double distance) {}
@@ -32,12 +42,12 @@ public class ShelterController {
 	@GetMapping
 	public List<Shelter> list(@RequestParam(required = false) String bbox) {
 		if (bbox == null) {
-			return jdbc.sql("SELECT id, name, lat, lon, elevation, capacity, address FROM shelter ORDER BY id")
+			return jdbc.sql("SELECT " + COLUMNS + " FROM shelter ORDER BY id")
 					.query(Shelter.class).list();
 		}
 		double[] b = parseBbox(bbox);
-		return jdbc.sql("""
-				SELECT id, name, lat, lon, elevation, capacity, address FROM shelter
+		return jdbc.sql("SELECT " + COLUMNS + """
+				FROM shelter
 				WHERE ST_Intersects(geom, ST_MakeEnvelope(?, ?, ?, ?, 4326)::geography)
 				ORDER BY id
 				""")

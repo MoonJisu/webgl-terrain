@@ -34,7 +34,19 @@ let metersPerPixel = 1;
 let indexCount = 0;
 let placed = []; // 현재 지역의 대피소 + 메시 좌표
 
-const allShelters = await (await fetch('data/shelters.json')).json();
+// 백엔드(매일 공공데이터 동기화)에서 받고, 서버가 꺼져 있으면 저장해 둔 파일로 대신
+const API_BASE = 'http://localhost:8080';
+async function loadShelters() {
+  try {
+    const res = await fetch(`${API_BASE}/api/shelters`);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return await res.json();
+  } catch (err) {
+    console.warn('대피소 API에 연결하지 못해 data/shelters.json을 사용해요', err);
+    return (await fetch('data/shelters.json')).json();
+  }
+}
+const allShelters = (await loadShelters()).filter((s) => s.region); // 주소가 없어 지역을 모르는 곳은 제외
 const regionSelect = document.getElementById('region');
 const loadingText = document.getElementById('loading');
 
