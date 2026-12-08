@@ -1,28 +1,17 @@
-function colorAt(h) {
-    if (h <= 0) return [0.55, 0.5, 0.4];   // 해저 (물은 셰이더가 덮음)
-    if (h < 0.5) return [0.76, 0.7, 0.5];   // 모래 (~10m)
-    if (h < 25) return [0.25, 0.5, 0.2];    // 풀 (~500m)
-    if (h < 70) return [0.45, 0.42, 0.4];   // 바위 (~1,450m)
-    return [0.95, 0.95, 0.97];              // 눈 (정상 부근)
-  }
+// heights: 가로 w, 세로 d개의 높이 배열 (z * w + x 순서), 가운데가 원점
+export function createTerrain(heights, w, d = w, scale = 1) {
+  const halfX = ((w - 1) * scale) / 2;
+  const halfZ = ((d - 1) * scale) / 2;
 
-  // heights: 길이 n*n의 높이 배열 (z * n + x 순서)
-  export function createTerrain(heights, n, scale = 1) {
-    const size = n - 1; // 한 변의 사각형 수
-    const half = (size * scale) / 2;
+  const h = (x, z) => heights[Math.min(d - 1, Math.max(0, z)) * w + Math.min(w - 1, Math.max(0, x))];
 
-  const clamp = (v) => Math.min(n - 1, Math.max(0, v));
-  const h = (x, z) => heights[clamp(z) * n + clamp(x)];
+  const positions = new Float32Array(w * d * 3);
+  const normals = new Float32Array(w * d * 3);
 
-  const positions = new Float32Array(n * n * 3);
-  const normals = new Float32Array(n * n * 3);
-  const colors = new Float32Array(n * n * 3);
-
-  for (let z = 0; z < n; z++)
-    for (let x = 0; x < n; x++) {
-      const i = (z * n + x) * 3;
-      const y = h(x, z);
-      positions.set([x * scale - half, y, z * scale - half], i);
+  for (let z = 0; z < d; z++)
+    for (let x = 0; x < w; x++) {
+      const i = (z * w + x) * 3;
+      positions.set([x * scale - halfX, h(x, z), z * scale - halfZ], i);
 
       // 이웃 높이 차로 법선 계산 (중앙 차분)
       const nx = h(x - 1, z) - h(x + 1, z);
@@ -30,18 +19,16 @@ function colorAt(h) {
       const nz = h(x, z - 1) - h(x, z + 1);
       const len = Math.hypot(nx, ny, nz);
       normals.set([nx / len, ny / len, nz / len], i);
-
-      colors.set(colorAt(y), i);
     }
 
-  const indices = new Uint32Array(size * size * 6);
+  const indices = new Uint32Array((w - 1) * (d - 1) * 6);
   let k = 0;
-  for (let z = 0; z < size; z++)
-    for (let x = 0; x < size; x++) {
-      const a = z * n + x, b = a + 1, c = a + n, d = c + 1;
-      indices.set([a, c, b, b, c, d], k); // 사각형 하나 = 삼각형 두 개
+  for (let z = 0; z < d - 1; z++)
+    for (let x = 0; x < w - 1; x++) {
+      const a = z * w + x, b = a + 1, c = a + w, e = c + 1;
+      indices.set([a, c, b, b, c, e], k); // 사각형 하나 = 삼각형 두 개
       k += 6;
     }
 
-  return { positions, normals, colors, indices };
+  return { positions, normals, indices };
 }

@@ -11,18 +11,30 @@ export function createCamera(canvas) {
   let pitch = 0.5;            // 내려다보는 각도 (라디안)
   let distance = 600;
   let dragging = false;
+  let panning = false;        // 오른쪽 버튼(또는 Shift) 드래그는 회전 대신 이동
   let moved = 0;              // 이번 드래그에서 움직인 거리 (클릭과 구분용)
   const keys = new Set();
 
   canvas.addEventListener('pointerdown', (e) => {
     dragging = true;
+    panning = e.button === 2 || e.shiftKey;
     moved = 0;
     canvas.setPointerCapture(e.pointerId); // 캔버스 밖으로 나가도 드래그 유지
   });
   canvas.addEventListener('pointerup', () => { dragging = false; });
+  canvas.addEventListener('contextmenu', (e) => e.preventDefault()); // 오른쪽 드래그 때 메뉴가 뜨지 않게
   canvas.addEventListener('pointermove', (e) => {
     if (!dragging) return;
     moved += Math.abs(e.movementX) + Math.abs(e.movementY);
+    if (panning) {
+      // 지도를 손으로 끄는 느낌: 커서 방향으로 땅이 따라오게, 멀리서 볼수록 크게
+      const k = (1.15 * distance) / canvas.clientHeight; // 시야각 60°에서 화면 1픽셀 ≈ 땅 위 거리
+      const my = e.movementY / Math.max(Math.sin(pitch), 0.3); // 비스듬히 볼수록 앞뒤가 눌려 보이는 만큼 보정
+      const fx = -Math.cos(yaw), fz = -Math.sin(yaw); // 화면 위쪽 = 지면 위 앞쪽
+      target[0] += (fz * e.movementX + fx * my) * k;
+      target[2] += (-fx * e.movementX + fz * my) * k;
+      return;
+    }
     yaw -= e.movementX * 0.005;
     pitch = clamp(pitch + e.movementY * 0.005, 0.05, 1.5); // 땅 밑으로, 수직 넘어로 가지 않게
   });
@@ -52,12 +64,15 @@ export function createCamera(canvas) {
     update,
     viewMatrix: () => lookAt(position, target, UP),
     position,
-    // 지도의 (x, z) 지점을 distance 거리에서 바라보기
-    focus(x, z, d) {
+    // 지도의 (x, z) 지점을 d 거리에서 바라보기, 각도를 주면 그 방향으로
+    focus(x, z, d, angles = {}) {
       target[0] = x;
       target[2] = z;
-      distance = d;
+      distance = clamp(d, 50, 1500);
+      yaw = angles.yaw ?? yaw;
+      pitch = angles.pitch ?? pitch;
     },
+    zoom(factor) { distance = clamp(distance * factor, 50, 1500); },
     get dragged() { return moved > 3; }, // 3픽셀 넘게 움직였으면 클릭이 아니라 드래그
   };
 }

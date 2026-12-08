@@ -85,3 +85,27 @@ export async function loadTerrainTiles(lon, lat, z) {
 
   return { heights, n, metersPerPixel, project };
 }
+// 같은 3×3 타일 범위의 위성사진 (한 단계 더 확대한 6×6장 → 1536px, 지형보다 선명하게)
+const imageryUrl = (z, x, y) =>
+  `https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${z}/${y}/${x}`;
+export async function loadImagery(lon, lat, z) {
+  const center = lonLatToTile(lon, lat, z);
+  const canvas = new OffscreenCanvas(TILE * 6, TILE * 6);
+  const ctx = canvas.getContext('2d');
+  const jobs = [];
+  for (let dy = 0; dy < 6; dy++)
+    for (let dx = 0; dx < 6; dx++) {
+      const x = (center.x - 1) * 2 + dx, y = (center.y - 1) * 2 + dy;
+      jobs.push(
+        fetch(imageryUrl(z + 1, x, y))
+          .then((res) => {
+            if (!res.ok) throw new Error(`위성사진 로딩 실패 ${z + 1}/${x}/${y}: ${res.status}`);
+            return res.blob();
+          })
+          .then(createImageBitmap)
+          .then((bitmap) => ctx.drawImage(bitmap, dx * TILE, dy * TILE))
+      );
+    }
+  await Promise.all(jobs);
+  return canvas.transferToImageBitmap();
+}

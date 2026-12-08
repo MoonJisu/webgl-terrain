@@ -1,6 +1,6 @@
 import { createProgram, vertexSrc, fragmentSrc } from './render/shaders.js';
 import { createTerrain } from './render/terrain.js';
-import { loadTerrainTiles, fitBounds } from './geo/tiles.js';
+import { loadTerrainTiles, loadImagery, fitBounds } from './geo/tiles.js';
 import { perspective, multiply, normalize } from './render/mat4.js';
 import { createCamera } from './render/camera.js';
 import { createMarkers } from './render/markers.js';
@@ -11,22 +11,73 @@ const gl = canvas.getContext('webgl2');
 if (!gl) throw new Error('이 브라우저는 WebGL2를 지원하지 않아요');
 
 const program = createProgram(gl, vertexSrc, fragmentSrc);
-const EXAGGERATION = 3; // 실제 지형은 너비에 비해 낮아서 높이를 과장
+const EXAGGERATION = 2; // 실제 지형은 너비에 비해 낮아서 높이를 과장 (너무 크면 사진과 어긋나 가짜처럼 보임)
 
 // GPU 버퍼는 한 번만 만들고, 지역을 바꿀 때 내용만 교체
-// location 0 = 위치, 1 = 법선, 2 = 색
+// location 0 = 위치, 1 = 법선, 2 = 위성사진 좌표(uv)
 const vao = gl.createVertexArray();
 gl.bindVertexArray(vao);
 const terrainBuffers = [0, 1, 2].map((loc) => {
   const buffer = gl.createBuffer();
   gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
   gl.enableVertexAttribArray(loc);
-  gl.vertexAttribPointer(loc, 3, gl.FLOAT, false, 0, 0);
+  gl.vertexAttribPointer(loc, loc === 2 ? 2 : 3, gl.FLOAT, false, 0, 0);
   return buffer;
 });
 gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer()); // 인덱스 버퍼는 VAO에 연결됨
 gl.bindVertexArray(null);
 const markers = createMarkers(gl);
+
+// 위성사진 텍스처: 못 받으면 회색 한 픽셀로 대신 (지형 모양은 그대로 보임)
+const imageryTexture = gl.createTexture();
+const aniso = gl.getExtension('EXT_texture_filter_anisotropic');
+function setImagery(bitmap) {
+  gl.bindTexture(gl.TEXTURE_2D, imageryTexture);
+  if (bitmap) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, bitmap);
+  else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([150, 150, 140, 255]));
+  gl.generateMipmap(gl.TEXTURE_2D);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  // 비스듬히 볼 때 먼 곳 사진이 뭉개지지 않게
+  if (aniso) gl.texParameterf(gl.TEXTURE_2D, aniso.TEXTURE_MAX_ANISOTROPY_EXT, Math.min(8, gl.getParameter(aniso.MAX_TEXTURE_MAX_ANISOTROPY_EXT)));
+}
+
+// 대피소를 모두 담는 직사각형만 잘라 냄 (3×3 타일 전체를 쓰면 바다가 너무 넓음)
+// 남는 여유 공간은 바다보다 육지 쪽에 두어 지역 모습이 더 많이 보이게
+function cropAround(points, heights, n) {
+  const pxs = points.map((p) => p.px), pys = points.map((p) => p.py);
+  const [minX, maxX, minY, maxY] = [Math.min(...pxs), Math.max(...pxs), Math.min(...pys), Math.max(...pys)];
+  const pad = Math.max(48, 0.15 * Math.max(maxX - minX, maxY - minY));
+  const w = Math.min(n, Math.ceil(maxX - minX + 2 * pad));
+  const d = Math.min(n, Math.ceil(maxY - minY + 2 * pad));
+  const centered = (lo, hi, size) => Math.min(n - size, Math.max(0, Math.round((lo + hi - size) / 2)));
+
+  // 한 축의 시작점 고르기: 대피소가 가장자리에서 16px 안쪽에 오는 범위 중 육지가 가장 많은 곳
+  // landAt(i) = i번째 줄(열)의 육지 픽셀 수
+  function pickStart(lo, hi, size, landAt) {
+    const first = Math.max(0, Math.ceil(hi + 16 - size)), last = Math.min(n - size, Math.floor(lo - 16));
+    if (first > last) return centered(lo, hi, size);
+    const prefix = [0];
+    for (let i = 0; i < n; i++) prefix.push(prefix[i] + landAt(i));
+    let best = first;
+    for (let s = first; s <= last; s++) if (prefix[s + size] - prefix[s] > prefix[best + size] - prefix[best]) best = s;
+    return best;
+  }
+  const isLand = (x, y) => heights[y * n + x] > 0;
+  const y0Guess = centered(minY, maxY, d);
+  const x0 = pickStart(minX, maxX, w, (x) => {
+    let c = 0;
+    for (let y = y0Guess; y < y0Guess + d; y++) c += isLand(x, y);
+    return c;
+  });
+  const y0 = pickStart(minY, maxY, d, (y) => {
+    let c = 0;
+    for (let x = x0; x < x0 + w; x++) c += isLand(x, y);
+    return c;
+  });
+  return { x0, y0, w, d };
+}
 
 // 현재 지역의 상태 (loadRegion이 교체)
 let heights = new Float32Array(0);
@@ -72,34 +123,52 @@ async function loadRegion(region) {
     const list = allShelters.filter((s) => s.region === region);
     const lons = list.map((s) => s.lon), lats = list.map((s) => s.lat);
     const view = fitBounds(Math.min(...lons), Math.min(...lats), Math.max(...lons), Math.max(...lats));
-    const tiles = await loadTerrainTiles(view.lon, view.lat, view.z);
+    const [tiles, imagery] = await Promise.all([
+      loadTerrainTiles(view.lon, view.lat, view.z),
+      loadImagery(view.lon, view.lat, view.z).catch((err) => (console.warn(err), null)),
+    ]);
     if (id !== loadId) return;
 
-    const n = tiles.n;
+    const N = tiles.n;
     for (let i = 0; i < tiles.heights.length; i++) tiles.heights[i] = (tiles.heights[i] / tiles.metersPerPixel) * EXAGGERATION;
-    const terrain = createTerrain(tiles.heights, n);
-    [terrain.positions, terrain.normals, terrain.colors].forEach((data, i) => {
+
+    // 대피소: 위경도 → 높이 배열 안의 픽셀 위치 (fitBounds가 지역 전체가 들어오는 줌을 고름)
+    const projected = list
+      .map((s) => ({ ...s, ...tiles.project(s.lon, s.lat) }))
+      .filter((s) => s.px >= 0 && s.py >= 0 && s.px <= N - 1 && s.py <= N - 1);
+    console.assert(projected.length === list.length, `${region}: 지형 밖 대피소 ${list.length - projected.length}곳`);
+
+    const { x0, y0, w, d } = cropAround(projected, tiles.heights, N);
+    const cropped = new Float32Array(w * d);
+    const uvs = new Float32Array(w * d * 2);
+    for (let row = 0; row < d; row++) {
+      cropped.set(tiles.heights.subarray((y0 + row) * N + x0, (y0 + row) * N + x0 + w), row * w);
+      for (let col = 0; col < w; col++) uvs.set([(x0 + col) / N, (y0 + row) / N], (row * w + col) * 2);
+    }
+    const terrain = createTerrain(cropped, w, d);
+    [terrain.positions, terrain.normals, uvs].forEach((data, i) => {
       gl.bindBuffer(gl.ARRAY_BUFFER, terrainBuffers[i]);
       gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
     });
     gl.bindVertexArray(vao);
     gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, terrain.indices, gl.STATIC_DRAW);
     gl.bindVertexArray(null);
+    setImagery(imagery);
 
-    // 대피소: 위경도 → 메시 좌표 (fitBounds가 지역 전체가 들어오는 줌을 고름)
-    placed = list
-      .map((s) => ({ ...s, ...tiles.project(s.lon, s.lat) }))
-      .filter((s) => s.px >= 0 && s.py >= 0 && s.px <= n - 1 && s.py <= n - 1);
-    console.assert(placed.length === list.length, `${region}: 지형 밖 대피소 ${list.length - placed.length}곳`);
+    // 잘라 낸 지형의 가운데가 원점 (terrain.js와 같은 중앙 정렬)
+    const halfX = (w - 1) / 2, halfZ = (d - 1) / 2;
+    placed = projected.map((s) => ({ ...s, x: s.px - x0 - halfX, z: s.py - y0 - halfZ }));
+    console.assert(placed.every((s) => Math.abs(s.x) <= halfX && Math.abs(s.z) <= halfZ), `${region}: 잘라 낸 지형 밖 대피소`);
     markers.setData(
-      new Float32Array(placed.flatMap((s) => [s.x, tiles.heights[Math.round(s.py) * n + Math.round(s.px)] + 2, s.z])), // 지면보다 살짝 위
+      new Float32Array(placed.flatMap((s) => [s.x, tiles.heights[Math.round(s.py) * N + Math.round(s.px)] + 2, s.z])), // 지면보다 살짝 위
       new Float32Array(placed.map((s) => s.elevation))
     );
 
-    heights = tiles.heights;
+    heights = cropped;
     metersPerPixel = tiles.metersPerPixel;
     indexCount = terrain.indices.length;
-    camera.focus(0, 0, 600); // 새 지역 전체가 보이도록
+    homeView = fitView(placed);
+    resetView();
     document.getElementById('map-title').textContent = region;
     document.getElementById('map-subtitle').textContent = `지진해일 긴급대피장소 ${placed.length}곳`;
     select(-1);
@@ -205,10 +274,38 @@ const camera = createCamera(canvas);
 
 let lastViewProj = null; // pick에서 쓰는 마지막 프레임의 행렬
 
+// 첫 시점: 대피소가 모인 곳의 가운데를, 모두 들어오는 거리에서, 남쪽 위에서 내려다보기
+let homeView = { x: 0, z: 0, d: 600 };
+function fitView(list) {
+  const xs = list.map((s) => s.x), zs = list.map((s) => s.z);
+  const [minX, maxX, minZ, maxZ] = [Math.min(...xs), Math.max(...xs), Math.min(...zs), Math.max(...zs)];
+  return { x: (minX + maxX) / 2, z: (minZ + maxZ) / 2, d: Math.max(200, Math.max(maxX - minX, maxZ - minZ) * 1.2) };
+}
+const resetView = () => camera.focus(homeView.x, homeView.z, homeView.d, { yaw: Math.PI / 2, pitch: 0.9 });
+document.getElementById('zoom-in').addEventListener('click', () => camera.zoom(0.7));
+document.getElementById('zoom-out').addEventListener('click', () => camera.zoom(1 / 0.7));
+document.getElementById('reset-view').addEventListener('click', resetView);
+
+// 점 위에 커서를 올리면 이름을 띄우고 커서를 손가락 모양으로
+const tooltip = document.getElementById('tooltip');
+canvas.addEventListener('pointermove', (e) => {
+  const i = e.buttons || !lastViewProj
+    ? -1
+    : markers.pick(lastViewProj, e.offsetX, e.offsetY, canvas.clientWidth, canvas.clientHeight);
+  canvas.style.cursor = i >= 0 ? 'pointer' : '';
+  tooltip.hidden = i < 0 || i === selectedIndex; // 선택된 곳은 팝업이 이미 보임
+  if (tooltip.hidden) return;
+  tooltip.textContent = placed[i].name;
+  tooltip.style.left = `${e.clientX}px`;
+  tooltip.style.top = `${e.clientY}px`;
+});
+canvas.addEventListener('pointerleave', () => { tooltip.hidden = true; });
+
 // 점을 누르면 선택, 빈 곳을 누르면 선택 해제
 canvas.addEventListener('click', (e) => {
   if (camera.dragged || !lastViewProj) return; // 드래그로 회전한 경우는 클릭이 아님
   select(markers.pick(lastViewProj, e.offsetX, e.offsetY, canvas.clientWidth, canvas.clientHeight));
+  tooltip.hidden = true;
 });
 
 gl.enable(gl.DEPTH_TEST);
@@ -242,6 +339,7 @@ function frame(now) {
   // 미터 → 메시 단위 (높이와 같은 변환)
   gl.uniform1f(uWaterLevel, (levelMeters / metersPerPixel) * EXAGGERATION);
   gl.bindVertexArray(vao);
+  gl.bindTexture(gl.TEXTURE_2D, imageryTexture);
   gl.drawElements(gl.TRIANGLES, indexCount, gl.UNSIGNED_INT, 0);
 
   markers.draw(viewProj, levelMeters, selectedIndex);

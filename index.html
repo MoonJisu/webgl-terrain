@@ -93,6 +93,24 @@
       padding: 8px 14px; border-radius: 999px; white-space: nowrap; pointer-events: none;
       background: rgba(31, 41, 51, 0.8); color: #fff; font-size: 13px;
     }
+    .map-controls {
+      position: absolute; right: 16px; top: 16px; display: flex; flex-direction: column;
+      border-radius: 8px; overflow: hidden; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
+    }
+    .map-controls button {
+      width: 40px; height: 40px; border: 0; border-bottom: 1px solid var(--border);
+      background: #fff; color: var(--text); font-size: 20px; line-height: 1; cursor: pointer;
+    }
+    .map-controls button:last-child { border-bottom: 0; }
+    .map-controls button:hover { background: var(--bg); }
+    .attribution {
+      position: absolute; right: 4px; bottom: 4px; padding: 1px 6px; border-radius: 4px; pointer-events: none;
+      background: rgba(255, 255, 255, 0.7); color: #333; font-size: 11px;
+    }
+    #tooltip {
+      position: fixed; padding: 4px 8px; border-radius: 6px; pointer-events: none; white-space: nowrap;
+      background: rgba(31, 41, 51, 0.9); color: #fff; font-size: 12px; transform: translate(12px, -50%);
+    }
     #loading {
       position: absolute; inset: 0; display: grid; place-items: center;
       background: rgba(244, 246, 248, 0.7); font-size: 16px; font-weight: 600;
@@ -149,10 +167,9 @@
       </div>
       <ul class="legend">
         <li><span class="dot" style="background: var(--safe)"></span>안전 (1m 넘게 여유)</li>
-        <li><span class="swatch" style="background: var(--sea)"></span>원래 바다</li>
         <li><span class="dot" style="background: var(--warning)"></span>위험 (1m 이내)</li>
-        <li><span class="swatch" style="background: var(--flood-land)"></span>새로 잠긴 땅</li>
         <li><span class="dot" style="background: var(--flooded)"></span>침수</li>
+        <li><span class="swatch" style="background: var(--flood-land)"></span>새로 잠긴 땅</li>
       </ul>
     </section>
 
@@ -161,13 +178,20 @@
       <ul id="shelter-list"></ul>
     </section>
 
-    <p class="source">데이터: 행정안전부 지진해일 긴급대피장소 · AWS Terrain Tiles</p>
+    <p class="source">데이터: 행정안전부 지진해일 긴급대피장소 · AWS Terrain Tiles · 위성사진 Esri</p>
   </aside>
 
   <main class="map">
     <canvas id="c" aria-label="선택한 지역의 3D 지형과 대피소"></canvas>
     <div class="map-title"><strong id="map-title">&nbsp;</strong><span id="map-subtitle"></span></div>
-    <div class="hint">드래그: 회전 · 휠: 확대/축소 · W A S D: 이동 · 점 클릭: 대피소 정보</div>
+    <div class="map-controls">
+      <button type="button" id="zoom-in" aria-label="확대" title="확대">+</button>
+      <button type="button" id="zoom-out" aria-label="축소" title="축소">−</button>
+      <button type="button" id="reset-view" aria-label="전체 보기" title="전체 보기">⟲</button>
+    </div>
+    <div class="hint">드래그: 회전 · 오른쪽 드래그: 이동 · 휠: 확대/축소 · 점 클릭: 대피소 정보</div>
+    <div id="tooltip" hidden></div>
+    <div class="attribution">위성사진: Esri, Maxar, Earthstar Geographics</div>
     <div id="loading">지형을 불러오는 중…</div>
   </main>
 
