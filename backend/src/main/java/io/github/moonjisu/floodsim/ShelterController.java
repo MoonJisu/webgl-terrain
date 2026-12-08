@@ -35,8 +35,8 @@ public class ShelterController {
 			lat, lon, elevation, capacity, address
 			""";
 
-	public record NearShelter(long id, String name, double lat, double lon, double elevation, Integer capacity,
-			String address, double distance) {}
+	public record NearShelter(long id, String name, String region, double lat, double lon, double elevation,
+			Integer capacity, String address, double distance) {}
 
 	// GET /api/shelters?bbox=minLon,minLat,maxLon,maxLat (생략하면 전체)
 	@GetMapping
@@ -61,9 +61,8 @@ public class ShelterController {
 			@RequestParam(defaultValue = "0") double level, @RequestParam(defaultValue = "3") int limit) {
 		if (lat < -90 || lat > 90 || lon < -180 || lon > 180) throw badRequest("lat/lon 범위가 잘못됐어요");
 		if (limit < 1 || limit > 20) throw badRequest("limit은 1~20이어야 해요");
-		return jdbc.sql("""
-				SELECT id, name, lat, lon, elevation, capacity, address,
-				       ST_Distance(geom, ST_MakePoint(:lon, :lat)::geography) AS distance
+		return jdbc.sql("SELECT " + COLUMNS + """
+				, ST_Distance(geom, ST_MakePoint(:lon, :lat)::geography) AS distance
 				FROM shelter
 				WHERE elevation - :level > :margin
 				ORDER BY geom <-> ST_MakePoint(:lon, :lat)::geography

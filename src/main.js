@@ -87,11 +87,14 @@ let placed = []; // 현재 지역의 대피소 + 메시 좌표
 
 // 백엔드(매일 공공데이터 동기화)에서 받고, 서버가 꺼져 있으면 저장해 둔 파일로 대신
 const API_BASE = 'http://localhost:8080';
+let apiAvailable = false; // 처음에 API가 응답하지 않았으면 이후 요청도 브라우저에서 직접 계산
 async function loadShelters() {
   try {
     const res = await fetch(`${API_BASE}/api/shelters`);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return await res.json();
+    const data = await res.json();
+    apiAvailable = true;
+    return data;
   } catch (err) {
     console.warn('대피소 API에 연결하지 못해 data/shelters.json을 사용해요', err);
     return (await fetch('data/shelters.json')).json();
@@ -206,8 +209,95 @@ const mapLinks = (s) => [
   ['구글 지도 길찾기', `https://www.google.com/maps/dir/?api=1&destination=${s.lat},${s.lon}`],
 ];
 
+// 수위 level에서도 안전한 가장 가까운 대피소 3곳 (지역 구분 없이, distance: m)
+async function findNearestSafe(s, level) {
+  if (apiAvailable) {
+    try {
+      const res = await fetch(`${API_BASE}/api/shelters/nearest?lat=${s.lat}&lon=${s.lon}&level=${level}&limit=3`);
+      if (res.ok) return await res.json();
+    } catch (err) {
+      console.warn('가까운 대피소 API 실패, 브라우저에서 계산해요', err);
+    }
+  }
+  return allShelters
+    .filter((t) => shelterStatus(t.elevation, level) === 'safe')
+    .map((t) => ({ ...t, distance: distanceMeters(s, t) }))
+    .sort((a, b) => a.distance - b.distance)
+    .slice(0, 3);
+}
+
+// 두 위경도 사이의 거리 (m, 하버사인 공식)
+function distanceMeters(a, b) {
+  const rad = Math.PI / 180;
+  const dLat = (b.lat - a.lat) * rad, dLon = (b.lon - a.lon) * rad;
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin(dLon / 2) ** 2;
+  return 2 * 6371000 * Math.asin(Math.sqrt(h));
+}
+console.assert(Math.abs(distanceMeters({ lat: 35, lon: 129 }, { lat: 36, lon: 129 }) - 111195) < 10, 'distanceMeters: 위도 1도 ≈ 111km');
+
+const formatDistance = (m) => (m < 1000 ? `${Math.round(m)}m` : `${(m / 1000).toFixed(1)}km`);
+
+// 팝업의 "가까운 안전 대피소": 대피소·수위가 바뀔 때만 다시 구하고, 슬라이더를 끄는 동안은 잠깐 기다림
+let nearest = null; // null: 필요 없음, 'loading', 또는 결과 배열
+let nearestKey = '';
+let nearestTimer = 0;
+function updateNearest(s, level) {
+  if (shelterStatus(s.elevation, level) === 'safe') {
+    nearest = null;
+    nearestKey = '';
+    return;
+  }
+  const key = `${s.lat},${s.lon}|${level}`;
+  if (key === nearestKey) return;
+  nearestKey = key;
+  nearest = 'loading';
+  clearTimeout(nearestTimer);
+  nearestTimer = setTimeout(async () => {
+    const result = await findNearestSafe(s, level);
+    if (key !== nearestKey) return; // 그사이 다른 대피소나 수위로 바뀜
+    nearest = result;
+    if (selectedIndex >= 0) renderPopup(Number(levelInput.value));
+  }, 200);
+}
+
+// 다른 지역에 있으면 지역을 바꾼 뒤, 그 대피소를 선택하고 카메라를 옮김
+async function goToShelter(target) {
+  if (target.region && target.region !== regionSelect.value) {
+    regionSelect.value = target.region;
+    await loadRegion(target.region);
+  }
+  const i = placed.findIndex((p) => Math.abs(p.lat - target.lat) < 1e-6 && Math.abs(p.lon - target.lon) < 1e-6);
+  if (i < 0) return;
+  select(i);
+  camera.focus(placed[i].x, placed[i].z, 200);
+}
+
+function renderNearest() {
+  const box = document.createElement('div');
+  box.className = 'popup-nearest';
+  const title = document.createElement('div');
+  title.className = 'popup-nearest-title';
+  title.textContent = '가까운 안전 대피소';
+  box.append(title);
+  if (nearest === 'loading' || nearest.length === 0) {
+    const note = document.createElement('div');
+    note.textContent = nearest === 'loading' ? '찾는 중…' : '이 수위에서 안전한 대피소가 없어요';
+    box.append(note);
+    return box;
+  }
+  for (const t of nearest) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = `${t.name} · ${formatDistance(t.distance)}`;
+    button.addEventListener('click', () => goToShelter(t));
+    box.append(button);
+  }
+  return box;
+}
+
 function renderPopup(level) {
   const s = placed[selectedIndex];
+  updateNearest(s, level);
   const text = document.createElement('div');
   text.textContent =
     `${s.name}\n` +
@@ -224,7 +314,7 @@ function renderPopup(level) {
     a.textContent = label;
     links.append(a);
   }
-  popup.replaceChildren(text, links);
+  popup.replaceChildren(text, ...(nearest ? [renderNearest()] : []), links);
 }
 
 // 목록: 해발고도가 낮은(먼저 잠기는) 순, 누르면 지도에서 해당 대피소로 이동
@@ -251,10 +341,7 @@ function renderList(level) {
         (s.capacity ? ` · 수용 ${s.capacity.toLocaleString()}명` : '') +
         (s.address ? ` · ${s.address}` : '');
       button.append(badge, name, meta);
-      button.addEventListener('click', () => {
-        select(i);
-        camera.focus(s.x, s.z, 200);
-      });
+      button.addEventListener('click', () => goToShelter(s));
       li.append(button);
       return li;
     });

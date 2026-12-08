@@ -122,6 +122,13 @@
       transform: translate(-50%, calc(-100% - 18px)); /* 마커 위에 표시 */
     }
     #popup::first-line { font-weight: 700; font-size: 14px; }
+    .popup-nearest { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--border); white-space: normal; }
+    .popup-nearest-title { margin-bottom: 4px; color: var(--muted); font-size: 12px; font-weight: 600; }
+    .popup-nearest button {
+      display: block; width: 100%; margin-top: 4px; padding: 6px 8px; border-radius: 6px; cursor: pointer;
+      font: inherit; text-align: left; background: #ecfdf3; color: #166534; border: 1px solid #bbf7d0;
+    }
+    .popup-nearest button:hover { background: #dcfce7; }
     .popup-links { display: flex; gap: 6px; margin-top: 8px; white-space: nowrap; }
     .popup-links a {
       flex: 1; padding: 6px 8px; border-radius: 6px; text-align: center; text-decoration: none; font-weight: 600;
