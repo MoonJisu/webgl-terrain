@@ -1,9 +1,9 @@
-import { createProgram, vertexSrc, fragmentSrc } from './shaders.js';
-import { createTerrain } from './terrain.js';
+import { createProgram, vertexSrc, fragmentSrc } from './render/shaders.js';
+import { createTerrain } from './render/terrain.js';
 import { loadTerrainTiles, fitBounds } from './geo/tiles.js';
-import { perspective, multiply, normalize } from './mat4.js';
-import { createCamera } from './camera.js';
-import { createMarkers } from './markers.js';
+import { perspective, multiply, normalize } from './render/mat4.js';
+import { createCamera } from './render/camera.js';
+import { createMarkers } from './render/markers.js';
 import { shelterStatus, floodedAreaKm2 } from './flood.js';
 
 const canvas = document.getElementById('c');

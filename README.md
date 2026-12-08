@@ -25,6 +25,19 @@
 | 목록 클릭 | 해당 대피소로 이동 |
 | 수위 버튼 | 평상시 · +1m · +5m · +10m · +20m 바로 적용 |
 
+## 폴더 구조
+
+```
+index.html          화면 레이아웃과 스타일
+src/
+  main.js           데이터 불러오기, 지역 선택, 목록·팝업, 렌더 루프
+  flood.js          침수·위험·안전 판정과 침수 면적 계산
+  geo/tiles.js      고도 타일 다운로드와 위경도 → 지도 좌표 변환
+  render/           WebGL 그리기 (셰이더, 지형 메시, 마커, 카메라, 행렬)
+data/shelters.json  백엔드에 연결하지 못할 때 쓰는 대피소 데이터
+backend/            Spring Boot + PostGIS 대피소 API
+```
+
 ## 기술 스택
 
 JavaScript (ES Modules) · WebGL2 · GLSL ES 3.0

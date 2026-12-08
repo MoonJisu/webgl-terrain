@@ -1,9 +1,3 @@
-import { fbm } from './noise.js';
-
-const HEIGHT = 80;   // 산 높이
-const FREQ = 0.01;   // 작을수록 지형이 넓게 펼쳐짐
-const LIFT = 10;     // 전체를 올려서 물 비율 줄이기
-
 function colorAt(h) {
     if (h <= 0) return [0.55, 0.5, 0.4];   // 해저 (물은 셰이더가 덮음)
     if (h < 0.5) return [0.76, 0.7, 0.5];   // 모래 (~10m)
@@ -12,14 +6,6 @@ function colorAt(h) {
     return [0.95, 0.95, 0.97];              // 눈 (정상 부근)
   }
 
-export function noiseHeights(n) {
-    const heights = new Float32Array(n * n);
-    for (let z = 0; z < n; z++)
-      for (let x = 0; x < n; x++)
-        heights[z * n + x] = Math.max(0, fbm(x * FREQ, z * FREQ) * HEIGHT + LIFT); // 0 미만은 수면으로 평평하게
-    return heights;
-  }
-  
   // heights: 길이 n*n의 높이 배열 (z * n + x 순서)
   export function createTerrain(heights, n, scale = 1) {
     const size = n - 1; // 한 변의 사각형 수
