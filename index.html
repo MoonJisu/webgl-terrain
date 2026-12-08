@@ -2,53 +2,175 @@
 <html lang="ko">
 <head>
   <meta charset="utf-8">
-  <title>webgl-terrain</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>대피소 침수 시뮬레이터</title>
   <style>
-    html, body { margin: 0; height: 100%; overflow: hidden; background: #000; }
-    canvas { display: block; width: 100%; height: 100%; }
-    #panel, #region-panel, #side, #popup {
-        position: fixed; padding: 8px 12px; border-radius: 8px;
-        background: rgba(0, 0, 0, 0.6); color: #fff; font: 14px system-ui;
+    :root {
+      --bg: #f4f6f8;
+      --panel: #ffffff;
+      --text: #1f2933;
+      --muted: #6b7280;
+      --border: #e5e7eb;
+      --accent: #2563eb;
+      /* 마커·셰이더와 같은 색 */
+      --flooded: #e63333;
+      --warning: #f2cc33;
+      --safe: #33cc4d;
+      --sea: #1a4d8c;
+      --flood-land: #4db3f2;
     }
-    #panel { left: 16px; bottom: 16px; }
-    #region-panel { left: 16px; top: 16px; }
-    #region-panel select { font: inherit; margin-left: 6px; }
-    #side {
-        right: 16px; top: 16px; bottom: 16px; width: min(320px, 40vw);
-        display: flex; flex-direction: column; gap: 8px;
+    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; }
+    body {
+      display: grid; grid-template-columns: 360px 1fr; overflow: hidden;
+      font: 15px/1.5 system-ui, -apple-system, "Apple SD Gothic Neo", sans-serif;
+      color: var(--text); background: var(--bg);
     }
-    #side .stats { line-height: 1.6; }
-    #side h2 { margin: 0; font-size: 13px; font-weight: 600; opacity: 0.8; }
-    #shelter-list { list-style: none; margin: 0; padding: 0; overflow-y: auto; flex: 1; }
-    #shelter-list li { padding: 6px 0; border-top: 1px solid rgba(255, 255, 255, 0.15); }
-    #shelter-list .meta { font-size: 12px; opacity: 0.75; white-space: pre-line; }
+
+    /* 왼쪽: 조작과 결과 */
+    .sidebar {
+      display: flex; flex-direction: column; gap: 16px; padding: 20px;
+      overflow-y: auto; background: var(--panel); border-right: 1px solid var(--border);
+    }
+    .sidebar h1 { margin: 0; font-size: 20px; }
+    .intro { margin: 4px 0 0; color: var(--muted); font-size: 14px; }
+    .step { display: flex; flex-direction: column; gap: 8px; }
+    .step-title { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 15px; font-weight: 700; }
+    .step-num {
+      display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%;
+      background: var(--accent); color: #fff; font-size: 12px;
+    }
+    select {
+      width: 100%; padding: 10px 12px; font: inherit; font-size: 16px;
+      border: 1px solid var(--border); border-radius: 8px; background: #fff; color: var(--text);
+    }
+    .level-value { font-size: 28px; font-weight: 700; }
+    input[type="range"] { width: 100%; accent-color: var(--accent); }
+    .ticks { display: flex; justify-content: space-between; color: var(--muted); font-size: 12px; }
+    .presets { display: flex; flex-wrap: wrap; gap: 6px; }
+    .presets button {
+      padding: 6px 10px; font: inherit; font-size: 13px; cursor: pointer;
+      border: 1px solid var(--border); border-radius: 999px; background: #fff; color: var(--text);
+    }
+    .presets button:hover { border-color: var(--accent); color: var(--accent); }
+    .cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+    .card { padding: 10px; border: 1px solid var(--border); border-radius: 8px; }
+    .card b { display: block; font-size: 18px; }
+    .card span { color: var(--muted); font-size: 12px; }
+    .legend { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 12px; margin: 0; padding: 0; list-style: none; font-size: 13px; }
+    .dot { display: inline-block; width: 10px; height: 10px; margin-right: 6px; border-radius: 50%; vertical-align: -1px; }
+    .swatch { display: inline-block; width: 14px; height: 10px; margin-right: 6px; border-radius: 2px; vertical-align: -1px; }
+
+    .list-step { flex: 1 1 auto; min-height: 260px; }
+    #shelter-list { flex: 1; min-height: 0; overflow-y: auto; margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--border); }
+    .shelter {
+      display: grid; grid-template-columns: auto 1fr; gap: 2px 8px; width: 100%; padding: 10px 4px;
+      font: inherit; text-align: left; cursor: pointer;
+      border: 0; border-bottom: 1px solid var(--border); background: none; color: inherit;
+    }
+    .shelter:hover { background: var(--bg); }
+    .shelter.selected { background: #e8f0fe; }
+    .shelter .name { font-weight: 600; }
+    .shelter .meta { grid-column: 2; color: var(--muted); font-size: 13px; }
+    .badge { align-self: start; padding: 1px 8px; border-radius: 999px; font-size: 12px; font-weight: 700; color: #fff; }
+    .badge.flooded { background: var(--flooded); }
+    .badge.warning { background: var(--warning); color: #3b2f00; }
+    .badge.safe { background: var(--safe); }
+    .source { margin: 0; color: var(--muted); font-size: 12px; }
+
+    /* 오른쪽: 지도 */
+    .map { position: relative; min-width: 0; min-height: 0; }
+    canvas { display: block; width: 100%; height: 100%; cursor: grab; touch-action: none; }
+    canvas:active { cursor: grabbing; }
+    .map-title {
+      position: absolute; left: 16px; top: 16px; padding: 10px 14px; border-radius: 8px;
+      background: rgba(255, 255, 255, 0.92); box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15); pointer-events: none;
+    }
+    .map-title strong { display: block; font-size: 18px; }
+    .map-title span { color: var(--muted); font-size: 13px; }
+    .hint {
+      position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%);
+      padding: 8px 14px; border-radius: 999px; white-space: nowrap; pointer-events: none;
+      background: rgba(31, 41, 51, 0.8); color: #fff; font-size: 13px;
+    }
+    #loading {
+      position: absolute; inset: 0; display: grid; place-items: center;
+      background: rgba(244, 246, 248, 0.7); font-size: 16px; font-weight: 600;
+    }
+    #loading[hidden] { display: none; }
     #popup {
-        white-space: pre-line; pointer-events: none;
-        transform: translate(-50%, calc(-100% - 12px)); /* 클릭 지점 위에 표시 */
+      position: fixed; max-width: 260px; padding: 10px 12px; border-radius: 8px; pointer-events: none;
+      background: #fff; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25); font-size: 13px; white-space: pre-line;
+      transform: translate(-50%, calc(-100% - 18px)); /* 마커 위에 표시 */
     }
-    #panel input { display: block; width: 240px; }
+    #popup::first-line { font-weight: 700; font-size: 14px; }
+
+    /* 좁은 화면: 지도 위, 패널 아래 */
+    @media (max-width: 760px) {
+      body { grid-template-columns: 1fr; grid-template-rows: 55vh auto; overflow: auto; height: auto; }
+      .map { order: -1; height: 55vh; }
+      .sidebar { border-right: 0; overflow: visible; }
+      .hint { white-space: normal; width: max-content; max-width: calc(100% - 32px); text-align: center; }
+    }
   </style>
 </head>
 <body>
-  <canvas id="c"></canvas>
-  <div id="region-panel">
-    <label for="region">지역</label>
-    <select id="region"></select>
-    <span id="loading" hidden></span>
-  </div>
-  <div id="panel">
-    <label for="level">수위 <output id="level-value">0.0m</output></label>
-    <input id="level" type="range" min="-1" max="30" step="0.1" value="0">
-  </div>
-  <div id="side">
-    <div class="stats">
-      <div>침수 면적 <b id="stat-area">0.0</b> km²</div>
-      <div>침수 대피소 <b id="stat-flooded">0</b> / <span id="stat-total">0</span></div>
-      <div>위험 대피소 <b id="stat-warning">0</b></div>
-    </div>
-    <h2>대피소 (해발고도 낮은 순)</h2>
-    <ul id="shelter-list"></ul>
-  </div>
+  <aside class="sidebar">
+    <header>
+      <h1>대피소 침수 시뮬레이터</h1>
+      <p class="intro">바닷물이 차오르면 우리 지역 지진해일 대피소는 안전할까요? 지역을 고르고 수위를 올려 보세요.</p>
+    </header>
+
+    <section class="step">
+      <label class="step-title" for="region"><span class="step-num">1</span>지역 선택</label>
+      <select id="region"></select>
+    </section>
+
+    <section class="step">
+      <label class="step-title" for="level"><span class="step-num">2</span>수위 조절</label>
+      <output class="level-value" id="level-value" for="level">0.0m</output>
+      <input id="level" type="range" min="0" max="30" step="0.1" value="0">
+      <div class="ticks" aria-hidden="true"><span>0m</span><span>10m</span><span>20m</span><span>30m</span></div>
+      <div class="presets" role="group" aria-label="수위 빠르게 설정">
+        <button type="button" data-level="0">평상시</button>
+        <button type="button" data-level="1">+1m</button>
+        <button type="button" data-level="5">+5m</button>
+        <button type="button" data-level="10">+10m</button>
+        <button type="button" data-level="20">+20m</button>
+      </div>
+    </section>
+
+    <section class="step">
+      <h2 class="step-title"><span class="step-num">3</span>결과 확인</h2>
+      <div class="cards">
+        <div class="card"><b><span id="stat-flooded">0</span>/<span id="stat-total">0</span></b><span>침수 대피소</span></div>
+        <div class="card"><b id="stat-warning">0</b><span>위험 대피소</span></div>
+        <div class="card"><b><span id="stat-area">0.0</span>km²</b><span>침수 면적</span></div>
+      </div>
+      <ul class="legend">
+        <li><span class="dot" style="background: var(--safe)"></span>안전 (1m 넘게 여유)</li>
+        <li><span class="swatch" style="background: var(--sea)"></span>원래 바다</li>
+        <li><span class="dot" style="background: var(--warning)"></span>위험 (1m 이내)</li>
+        <li><span class="swatch" style="background: var(--flood-land)"></span>새로 잠긴 땅</li>
+        <li><span class="dot" style="background: var(--flooded)"></span>침수</li>
+      </ul>
+    </section>
+
+    <section class="step list-step">
+      <h2 class="step-title">대피소 목록 <span style="color: var(--muted); font-weight: 400; font-size: 13px">낮은 곳부터 · 누르면 지도에서 보기</span></h2>
+      <ul id="shelter-list"></ul>
+    </section>
+
+    <p class="source">데이터: 행정안전부 지진해일 긴급대피장소 · AWS Terrain Tiles</p>
+  </aside>
+
+  <main class="map">
+    <canvas id="c" aria-label="선택한 지역의 3D 지형과 대피소"></canvas>
+    <div class="map-title"><strong id="map-title">&nbsp;</strong><span id="map-subtitle"></span></div>
+    <div class="hint">드래그: 회전 · 휠: 확대/축소 · W A S D: 이동 · 점 클릭: 대피소 정보</div>
+    <div id="loading">지형을 불러오는 중…</div>
+  </main>
+
   <div id="popup" hidden></div>
   <script type="module" src="main.js"></script>
 </body>

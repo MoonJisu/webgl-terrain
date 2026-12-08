@@ -43,7 +43,10 @@ const groups = Map.groupBy([...new Set(allShelters.map((s) => s.region))].sort()
 for (const [sido, regions] of groups) {
   const group = document.createElement('optgroup');
   group.label = sido;
-  for (const region of regions) group.append(new Option(region.split(' ')[1] ?? region, region));
+  for (const region of regions) {
+    const count = allShelters.filter((s) => s.region === region).length;
+    group.append(new Option(`${region.split(' ')[1] ?? region} (${count}곳)`, region));
+  }
   regionSelect.append(group);
 }
 
@@ -51,7 +54,7 @@ let loadId = 0; // 빠르게 연달아 고르면 마지막 선택만 반영
 async function loadRegion(region) {
   const id = ++loadId;
   regionSelect.disabled = true;
-  loadingText.textContent = '불러오는 중…';
+  loadingText.textContent = '지형을 불러오는 중…';
   loadingText.hidden = false;
   try {
     const list = allShelters.filter((s) => s.region === region);
@@ -84,14 +87,14 @@ async function loadRegion(region) {
     heights = tiles.heights;
     metersPerPixel = tiles.metersPerPixel;
     indexCount = terrain.indices.length;
-    camera.target[0] = camera.target[2] = 0; // 새 지역의 중앙을 보도록
-    selected = null;
-    popup.hidden = true;
-    updateStats();
+    camera.focus(0, 0, 600); // 새 지역 전체가 보이도록
+    document.getElementById('map-title').textContent = region;
+    document.getElementById('map-subtitle').textContent = `지진해일 긴급대피장소 ${placed.length}곳`;
+    select(-1);
     loadingText.hidden = true;
   } catch (err) {
     console.error(err);
-    if (id === loadId) loadingText.textContent = '지형을 불러오지 못했어요';
+    if (id === loadId) loadingText.textContent = '지형을 불러오지 못했어요. 다시 선택해 주세요.';
   } finally {
     if (id === loadId) regionSelect.disabled = false;
   }
@@ -104,34 +107,55 @@ const uWaterLevel = gl.getUniformLocation(program, 'uWaterLevel');
 const levelInput = document.getElementById('level');
 const levelOutput = document.getElementById('level-value');
 const shelterList = document.getElementById('shelter-list');
-const STATUS_LABEL = { flooded: '🔴 침수', warning: '🟡 위험', safe: '🟢 안전' };
+const STATUS_LABEL = { flooded: '침수', warning: '위험', safe: '안전' };
 const popup = document.getElementById('popup');
-let selected = null; // 팝업에 표시 중인 대피소
+let selectedIndex = -1; // placed 안에서 선택된 대피소 번호
 
-function renderPopup() {
-  const level = Number(levelInput.value);
-  // 외부 데이터의 이름이 HTML로 해석되지 않게 textContent 사용
+// 남은 높이를 사람이 읽기 쉬운 말로
+const marginText = (s, level) => {
+  const m = s.elevation - level;
+  return m > 0 ? `물까지 ${m.toFixed(1)}m 남음` : `${(-m).toFixed(1)}m 잠김`;
+};
+
+// 외부 데이터의 이름·주소가 HTML로 해석되지 않게 textContent만 사용
+function renderPopup(level) {
+  const s = placed[selectedIndex];
   popup.textContent =
-    `${selected.name}\n` +
-    `해발고도 ${selected.elevation}m\n` +
-    `${STATUS_LABEL[shelterStatus(selected.elevation, level)]} · 남은 높이 ${(selected.elevation - level).toFixed(1)}m`;
+    `${s.name}\n` +
+    `${STATUS_LABEL[shelterStatus(s.elevation, level)]} · ${marginText(s, level)}\n` +
+    `해발 ${s.elevation}m` + (s.capacity ? ` · 수용 ${s.capacity.toLocaleString()}명` : '') +
+    (s.address ? `\n${s.address}` : '');
 }
 
-// 오른쪽 목록: 해발고도가 낮은(먼저 잠기는) 순
+// 목록: 해발고도가 낮은(먼저 잠기는) 순, 누르면 지도에서 해당 대피소로 이동
 function renderList(level) {
-  const items = [...placed]
-    .sort((a, b) => a.elevation - b.elevation)
-    .map((s) => {
+  const items = placed
+    .map((s, i) => ({ s, i }))
+    .sort((a, b) => a.s.elevation - b.s.elevation)
+    .map(({ s, i }) => {
+      const status = shelterStatus(s.elevation, level);
       const li = document.createElement('li');
-      const title = document.createElement('div');
-      title.textContent = `${STATUS_LABEL[shelterStatus(s.elevation, level)].split(' ')[0]} ${s.name}`;
-      const meta = document.createElement('div');
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = i === selectedIndex ? 'shelter selected' : 'shelter';
+      const badge = document.createElement('span');
+      badge.className = `badge ${status}`;
+      badge.textContent = STATUS_LABEL[status];
+      const name = document.createElement('span');
+      name.className = 'name';
+      name.textContent = s.name;
+      const meta = document.createElement('span');
       meta.className = 'meta';
       meta.textContent =
-        `해발 ${s.elevation}m · 남은 높이 ${(s.elevation - level).toFixed(1)}m` +
+        `해발 ${s.elevation}m · ${marginText(s, level)}` +
         (s.capacity ? ` · 수용 ${s.capacity.toLocaleString()}명` : '') +
-        (s.address ? `\n${s.address}` : '');
-      li.append(title, meta);
+        (s.address ? ` · ${s.address}` : '');
+      button.append(badge, name, meta);
+      button.addEventListener('click', () => {
+        select(i);
+        camera.focus(s.x, s.z, 200);
+      });
+      li.append(button);
       return li;
     });
   shelterList.replaceChildren(...items);
@@ -147,31 +171,32 @@ function updateStats() {
   document.getElementById('stat-warning').textContent = statuses.filter((s) => s === 'warning').length;
   document.getElementById('stat-total').textContent = placed.length;
   renderList(level);
-  if (selected) renderPopup();
+  if (selectedIndex >= 0) renderPopup(level);
 }
+
+function select(i) {
+  selectedIndex = i;
+  popup.hidden = i < 0;
+  updateStats();
+  shelterList.querySelector('.selected')?.scrollIntoView({ block: 'nearest' });
+}
+
 levelInput.addEventListener('input', updateStats);
+for (const button of document.querySelectorAll('[data-level]')) {
+  button.addEventListener('click', () => {
+    levelInput.value = button.dataset.level;
+    updateStats();
+  });
+}
 const lightDir = normalize([0.5, 0.8, 0.3]);
 const camera = createCamera(canvas);
 
 let lastViewProj = null; // pick에서 쓰는 마지막 프레임의 행렬
 
-// 회전을 시작하면 팝업이 마커와 어긋나므로 닫기
-canvas.addEventListener('pointerdown', () => {
-  selected = null;
-  popup.hidden = true;
-});
-
+// 점을 누르면 선택, 빈 곳을 누르면 선택 해제
 canvas.addEventListener('click', (e) => {
-  if (camera.dragged) return; // 드래그로 회전한 경우는 클릭이 아님
-  const i = lastViewProj
-    ? markers.pick(lastViewProj, e.offsetX, e.offsetY, canvas.clientWidth, canvas.clientHeight)
-    : -1;
-  if (i < 0) return;
-  selected = placed[i];
-  popup.style.left = `${e.clientX}px`;
-  popup.style.top = `${e.clientY}px`;
-  renderPopup();
-  popup.hidden = false;
+  if (camera.dragged || !lastViewProj) return; // 드래그로 회전한 경우는 클릭이 아님
+  select(markers.pick(lastViewProj, e.offsetX, e.offsetY, canvas.clientWidth, canvas.clientHeight));
 });
 
 gl.enable(gl.DEPTH_TEST);
@@ -207,7 +232,18 @@ function frame(now) {
   gl.bindVertexArray(vao);
   gl.drawElements(gl.TRIANGLES, indexCount, gl.UNSIGNED_INT, 0);
 
-  markers.draw(viewProj, levelMeters);
+  markers.draw(viewProj, levelMeters, selectedIndex);
+
+  // 팝업이 선택한 마커를 따라다니게, 카메라 뒤로 가면 숨김
+  if (selectedIndex >= 0) {
+    const p = markers.screenPosition(viewProj, selectedIndex, canvas.clientWidth, canvas.clientHeight);
+    popup.hidden = !p;
+    if (p) {
+      const rect = canvas.getBoundingClientRect();
+      popup.style.left = `${rect.left + p.x}px`;
+      popup.style.top = `${rect.top + p.y}px`;
+    }
+  }
 
   requestAnimationFrame(frame);
 }
