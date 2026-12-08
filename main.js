@@ -12,11 +12,11 @@ if (!gl) throw new Error('이 브라우저는 WebGL2를 지원하지 않아요')
 
 const program = createProgram(gl, vertexSrc, fragmentSrc);
 const EXAGGERATION = 3; // 실제 지형은 너비에 비해 낮아서 높이를 과장
-const { heights, n, metersPerPixel, project } = await loadTerrainTiles(126.5292, 33.3617, 11); // 한라산
+const { heights, n, metersPerPixel, project } = await loadTerrainTiles(129.1604, 35.1587, 11); // 부산 해운대
 for (let i = 0; i < heights.length; i++) heights[i] = (heights[i] / metersPerPixel) * EXAGGERATION;
 const terrain = createTerrain(heights, n);
 // 대피소: 위경도 → 메시 좌표, 지형 범위 밖은 제외
-const shelters = await (await fetch('data/shelters-jeju.json')).json();
+const shelters = await (await fetch('data/shelters-busan.json')).json();
 const placed = shelters
   .map((s) => ({ ...s, ...project(s.lon, s.lat) }))
   .filter((s) => s.px >= 0 && s.py >= 0 && s.px <= n - 1 && s.py <= n - 1);
