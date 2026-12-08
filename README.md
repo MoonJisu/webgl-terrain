@@ -1,7 +1,7 @@
 # webgl-terrain
 
 실제 한국 지형 위에서 수위를 조절하며 침수 지역과 대피소의 침수 여부를 확인하는 3D 웹 시뮬레이터입니다.
-라이브러리 없이 순수 WebGL2와 GLSL로 구현했습니다.
+프론트엔드는 라이브러리 없이 순수 WebGL2와 GLSL로, 백엔드는 Spring Boot와 PostGIS로 구현했습니다.
 
 ## 주요 기능
 
@@ -12,6 +12,7 @@
   - 🟢 안전 · 🟡 위험(1m 이내) · 🔴 침수
 - **영향 통계**: 침수 면적과 침수·위험 대피소 수
 - **대피소 목록**: 왼쪽 패널에 대피소별 상태, 해발고도, 남은 높이, 수용인원, 주소를 해발고도 낮은 순으로 표시하고, 항목을 누르면 지도가 해당 대피소로 이동
+- **대피소 데이터 자동 갱신**: 백엔드가 공공데이터 API에서 대피소를 매일 받아 DB에 저장하고, 프론트는 이 API에서 데이터를 받음 (백엔드가 꺼져 있으면 저장해 둔 파일 사용)
 - **대피소 정보**: 마커를 클릭하면 이름, 상태, 남은 높이, 해발고도, 수용인원, 주소를 팝업으로 표시하고, 화면을 돌려도 팝업이 마커를 따라감. 팝업에서 네이버 지도·구글 지도 길찾기로 바로 이동
 
 ## 조작법
@@ -35,15 +36,24 @@ index.html          화면 레이아웃과 스타일
 src/
   main.js           데이터 불러오기, 지역 선택, 목록·팝업, 렌더 루프
   flood.js          침수·위험·안전 판정과 침수 면적 계산
-  geo/tiles.js      고도 타일 다운로드와 위경도 → 지도 좌표 변환
+  geo/tiles.js      고도 타일·위성사진 다운로드와 위경도 → 지도 좌표 변환
   render/           WebGL 그리기 (셰이더, 지형 메시, 마커, 카메라, 행렬)
 data/shelters.json  백엔드에 연결하지 못할 때 쓰는 대피소 데이터
 backend/            Spring Boot + PostGIS 대피소 API
 ```
 
+## 백엔드 API
+
+| 요청 | 응답 |
+|---|---|
+| `GET /api/shelters` | 전체 대피소 |
+| `GET /api/shelters?bbox=minLon,minLat,maxLon,maxLat` | 지도 범위 안의 대피소 |
+| `GET /api/shelters/nearest?lat=..&lon=..&level=5` | 수위 5m에서도 안전한 가까운 대피소 3곳과 거리(m) |
+
 ## 기술 스택
 
-JavaScript (ES Modules) · WebGL2 · GLSL ES 3.0
+- 프론트엔드: JavaScript (ES Modules) · WebGL2 · GLSL ES 3.0
+- 백엔드: Java 17 · Spring Boot 4 · PostgreSQL + PostGIS · Flyway · Docker Compose
 
 ## 데이터 출처
 
