@@ -199,13 +199,32 @@ const marginText = (s, level) => {
 };
 
 // 외부 데이터의 이름·주소가 HTML로 해석되지 않게 textContent만 사용
+// 실제 지도 앱으로 열기: 네이버는 주소 검색(좌표로 핀을 찍는 공식 URL이 없음), 구글은 좌표로 길찾기
+const mapLinks = (s) => [
+  // 주소 끝의 "(송정동)" 같은 참고 표기는 검색을 방해해서 뺌
+  ['네이버 지도', `https://map.naver.com/p/search/${encodeURIComponent(s.address?.replace(/\s*\(.*\)$/, '') ?? s.name)}`],
+  ['구글 지도 길찾기', `https://www.google.com/maps/dir/?api=1&destination=${s.lat},${s.lon}`],
+];
+
 function renderPopup(level) {
   const s = placed[selectedIndex];
-  popup.textContent =
+  const text = document.createElement('div');
+  text.textContent =
     `${s.name}\n` +
     `${STATUS_LABEL[shelterStatus(s.elevation, level)]} · ${marginText(s, level)}\n` +
     `해발 ${s.elevation}m` + (s.capacity ? ` · 수용 ${s.capacity.toLocaleString()}명` : '') +
     (s.address ? `\n${s.address}` : '');
+  const links = document.createElement('div');
+  links.className = 'popup-links';
+  for (const [label, href] of mapLinks(s)) {
+    const a = document.createElement('a');
+    a.href = href;
+    a.target = '_blank';
+    a.rel = 'noopener noreferrer';
+    a.textContent = label;
+    links.append(a);
+  }
+  popup.replaceChildren(text, links);
 }
 
 // 목록: 해발고도가 낮은(먼저 잠기는) 순, 누르면 지도에서 해당 대피소로 이동

@@ -117,11 +117,17 @@
     }
     #loading[hidden] { display: none; }
     #popup {
-      position: fixed; max-width: 260px; padding: 10px 12px; border-radius: 8px; pointer-events: none;
+      position: fixed; max-width: 260px; padding: 10px 12px; border-radius: 8px;
       background: #fff; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25); font-size: 13px; white-space: pre-line;
       transform: translate(-50%, calc(-100% - 18px)); /* 마커 위에 표시 */
     }
     #popup::first-line { font-weight: 700; font-size: 14px; }
+    .popup-links { display: flex; gap: 6px; margin-top: 8px; white-space: nowrap; }
+    .popup-links a {
+      flex: 1; padding: 6px 8px; border-radius: 6px; text-align: center; text-decoration: none; font-weight: 600;
+      background: var(--bg); color: var(--accent); border: 1px solid var(--border);
+    }
+    .popup-links a:hover { background: #e8f0fe; }
 
     /* 좁은 화면: 지도 위, 패널 아래 */
     @media (max-width: 760px) {
