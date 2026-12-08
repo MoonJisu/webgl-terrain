@@ -1,0 +1,12 @@
+services:
+  postgres:
+    image: 'postgis/postgis:17-3.5'
+    environment:
+      - 'POSTGRES_DB=floodsim'
+      - 'POSTGRES_USER=floodsim'
+      - 'POSTGRES_PASSWORD=floodsim'
+    ports:
+      - '5432'
+    labels:
+      # 이미지 이름이 postgres가 아니라서 Spring Boot에 PostgreSQL이라고 알려줌
+      org.springframework.boot.service-connection: postgres
