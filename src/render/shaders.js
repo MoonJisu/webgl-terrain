@@ -5,14 +5,18 @@ layout(location = 1) in vec3 aNormal;
 layout(location = 2) in vec2 aUV; // 위성사진 좌표
 
 uniform mat4 uViewProj;
+uniform ivec2 uMaskSize; // 잠김 텍스처(= 지형 격자)의 가로·세로 칸 수
 
 out vec3 vNormal;
 out vec2 vUV;
 out float vHeight;
+out vec2 vMaskUV;
 
 void main() {
   vNormal = aNormal;
   vUV = aUV;
+  // 정점 번호 = 행 * 가로 + 열 → 잠김 텍스처에서 이 정점 칸의 가운데
+  vMaskUV = (vec2(gl_VertexID % uMaskSize.x, gl_VertexID / uMaskSize.x) + 0.5) / vec2(uMaskSize);
   vHeight = aPosition.y; 
   gl_Position = uViewProj * vec4(aPosition, 1.0);
 }`;
@@ -23,10 +27,12 @@ precision highp float;
 in vec3 vNormal;
 in vec2 vUV;
 in float vHeight;
+in vec2 vMaskUV;
 
 uniform vec3 uLightDir;
 uniform float uWaterLevel; // 메시 단위로 변환된 수위
 uniform sampler2D uImagery; // 위성사진
+uniform sampler2D uFloodMask; // 잠김 여부 (flood.js floodMask), 선형 보간으로 경계를 매끈하게
 
 out vec4 outColor;
 
@@ -37,10 +43,13 @@ void main() {
   float diffuse = max(dot(normalize(vNormal), uLightDir), 0.0);
   vec3 color = texture(uImagery, vUV).rgb * (0.7 + 0.45 * diffuse);
 
-  // 원래 바다(해발 0m 이하)는 사진 그대로, 새로 잠긴 땅만 물색으로
-  float depth = uWaterLevel - vHeight;
-  if (vHeight > 0.0 && depth >= 0.0) {
-    color = mix(color, FLOOD, clamp(0.55 + depth * 0.05, 0.55, 0.9)); // 깊을수록 진하게
+  // 원래 바다(해발 0m 이하)는 사진 그대로, 바다와 이어져 새로 잠긴 땅만 물색으로
+  float depth = max(uWaterLevel - vHeight, 0.0);
+  // 0/1 칸 값을 픽셀마다 보간한 뒤 0.5 근처에서 잘라, 격자 계단 대신 둥근 경계가 되게
+  float flooded = smoothstep(0.4, 0.6, texture(uFloodMask, vMaskUV).r);
+  if (vHeight > 0.0) {
+    vec3 water = mix(color, FLOOD, clamp(0.55 + depth * 0.05, 0.55, 0.9)); // 깊을수록 진하게
+    color = mix(color, water, flooded);
   }
   outColor = vec4(color, 1.0);
 }`;

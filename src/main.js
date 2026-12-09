@@ -4,7 +4,7 @@ import { loadTerrainTiles, loadImagery, fitBounds } from './geo/tiles.js';
 import { perspective, multiply, normalize } from './render/mat4.js';
 import { createCamera } from './render/camera.js';
 import { createMarkers } from './render/markers.js';
-import { shelterStatus, floodedAreaKm2 } from './flood.js';
+import { shelterStatus, floodMask, floodedAreaKm2 } from './flood.js';
 
 const canvas = document.getElementById('c');
 const gl = canvas.getContext('webgl2');
@@ -81,6 +81,7 @@ function cropAround(points, heights, n) {
 
 // 현재 지역의 상태 (loadRegion이 교체)
 let heights = new Float32Array(0);
+let terrainW = 0, terrainD = 0; // heights의 가로·세로 칸 수
 let metersPerPixel = 1;
 let indexCount = 0;
 let placed = []; // 현재 지역의 대피소 + 메시 좌표
@@ -168,6 +169,8 @@ async function loadRegion(region) {
     );
 
     heights = cropped;
+    terrainW = w;
+    terrainD = d;
     metersPerPixel = tiles.metersPerPixel;
     indexCount = terrain.indices.length;
     homeView = fitView(placed);
@@ -188,6 +191,9 @@ regionSelect.addEventListener('change', () => loadRegion(regionSelect.value));
 const uViewProj = gl.getUniformLocation(program, 'uViewProj');
 const uLightDir = gl.getUniformLocation(program, 'uLightDir');
 const uWaterLevel = gl.getUniformLocation(program, 'uWaterLevel');
+const uMaskSize = gl.getUniformLocation(program, 'uMaskSize');
+const uImagery = gl.getUniformLocation(program, 'uImagery');
+const uFloodMask = gl.getUniformLocation(program, 'uFloodMask');
 const levelInput = document.getElementById('level');
 const levelOutput = document.getElementById('level-value');
 const shelterList = document.getElementById('shelter-list');
@@ -348,12 +354,30 @@ function renderList(level) {
   shelterList.replaceChildren(...items);
 }
 
+// 잠김 여부 텍스처 (텍스처 1번 칸, 위성사진은 0번): 수위가 바뀔 때마다 다시 채움
+const floodTexture = gl.createTexture();
+
+// 바다와 이어진 잠김 칸을 구해 GPU에 올리고 그대로 돌려줌
+function updateFloodMask(level) {
+  const mask = floodMask(heights, terrainW, terrainD, (level / metersPerPixel) * EXAGGERATION);
+  gl.activeTexture(gl.TEXTURE1);
+  gl.bindTexture(gl.TEXTURE_2D, floodTexture);
+  gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1); // 한 줄 길이가 4의 배수가 아닐 수 있음
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, terrainW, terrainD, 0, gl.RED, gl.UNSIGNED_BYTE, mask.map((v) => v * 255));
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.activeTexture(gl.TEXTURE0);
+  return mask;
+}
+
 function updateStats() {
   const level = Number(levelInput.value);
   levelOutput.textContent = `${level.toFixed(1)}m`;
   const statuses = placed.map((s) => shelterStatus(s.elevation, level));
   document.getElementById('stat-area').textContent =
-    floodedAreaKm2(heights, (level / metersPerPixel) * EXAGGERATION, metersPerPixel).toFixed(1);
+    floodedAreaKm2(heights, updateFloodMask(level), metersPerPixel).toFixed(1);
   document.getElementById('stat-flooded').textContent = statuses.filter((s) => s === 'flooded').length;
   document.getElementById('stat-warning').textContent = statuses.filter((s) => s === 'warning').length;
   document.getElementById('stat-total').textContent = placed.length;
@@ -445,6 +469,9 @@ function frame(now) {
   // 미터 → 메시 단위 (높이와 같은 변환)
   gl.uniform1f(uWaterLevel, (levelMeters / metersPerPixel) * EXAGGERATION);
   gl.bindVertexArray(vao);
+  gl.uniform2i(uMaskSize, terrainW, terrainD);
+  gl.uniform1i(uImagery, 0);
+  gl.uniform1i(uFloodMask, 1);
   gl.bindTexture(gl.TEXTURE_2D, imageryTexture);
   gl.drawElements(gl.TRIANGLES, indexCount, gl.UNSIGNED_INT, 0);
 
