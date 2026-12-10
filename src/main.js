@@ -741,13 +741,25 @@ const assistInput = document.getElementById('assist-input');
 const assistSend = document.getElementById('assist-send');
 let assistTurns = []; // 서버에 보내는 대화 {role: 'user' | 'assistant', text}
 
+const assistPanel = document.getElementById('assist-panel');
+const assistToggle = document.getElementById('assist-toggle');
+const assistIntro = assistLog.firstElementChild; // 처음 안내 문구 (새 대화 때 다시 보여 줌)
+
+function setAssistOpen(open) {
+  assistPanel.hidden = !open;
+  assistToggle.setAttribute('aria-expanded', String(open));
+  (open ? assistInput : assistToggle).focus();
+}
+assistToggle.addEventListener('click', () => setAssistOpen(true));
+document.getElementById('assist-close').addEventListener('click', () => setAssistOpen(false));
+assistPanel.addEventListener('keydown', (e) => { if (e.key === 'Escape') setAssistOpen(false); });
+
 function addAssistBubble(role, text) {
   const div = document.createElement('div');
   div.className = `assist-msg ${role}`;
   div.textContent = text.replaceAll('**', ''); // 굵게 표시(마크다운)는 글자로 보이지 않게 뺌
   assistLog.append(div);
-  assistLog.hidden = false;
-  div.scrollIntoView({ block: 'nearest' });
+  assistLog.scrollTop = assistLog.scrollHeight; // 채팅창 안에서만 스크롤 (페이지는 그대로)
   return div;
 }
 
@@ -806,8 +818,8 @@ assistInput.addEventListener('keydown', (e) => {
 
 document.getElementById('assist-reset').addEventListener('click', () => {
   assistTurns = [];
-  assistLog.replaceChildren();
-  assistLog.hidden = true;
+  assistLog.replaceChildren(assistIntro);
+  assistInput.focus();
 });
 
 // AI가 고른 결과를 지도에: 지역 이동 → 수위 → 출발점에서 그 대피소까지 경로

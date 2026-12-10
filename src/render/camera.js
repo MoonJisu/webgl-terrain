@@ -64,8 +64,12 @@ export function createCamera(canvas) {
     distance = clamp(distance * Math.exp(e.deltaY * 0.001), 50, 1500);
   }, { passive: false });
 
-  addEventListener('keydown', (e) => keys.add(e.code));
+  // 글자를 입력하는 칸(챗봇·재난문자 등)에서 누른 키는 지도 이동으로 쓰지 않음
+  const typing = (el) => el instanceof Element && (el.closest('input, textarea, select, [contenteditable]') !== null);
+  addEventListener('keydown', (e) => { if (!typing(e.target)) keys.add(e.code); });
   addEventListener('keyup', (e) => keys.delete(e.code));
+  addEventListener('focusin', (e) => { if (typing(e.target)) keys.clear(); }); // 누른 채로 입력칸에 들어가도 멈추게
+  addEventListener('blur', () => keys.clear()); // 창을 벗어나면 keyup을 못 받아 계속 움직이는 것 방지
 
   function update(dt) {
     // WASD: 화면 기준 앞·옆으로 중심점 이동 (멀리서 볼수록 빠르게)

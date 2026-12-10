@@ -82,25 +82,41 @@
     .alert-actions button.secondary { background: #fff; color: #b91c1c; }
     .alert-actions button:disabled { opacity: 0.6; cursor: wait; }
     #alert-result { font-size: 13px; white-space: pre-line; }
-    .assist-box { display: flex; flex-direction: column; gap: 6px; padding: 12px; border-radius: 10px; background: #eff6ff; border: 1px solid #bfdbfe; }
-    .assist-box .step-title { color: #1d4ed8; }
-    .assist-log { display: flex; flex-direction: column; gap: 6px; max-height: 280px; overflow-y: auto; }
-    .assist-log[hidden] { display: none; }
+    .assist-fab {
+      position: absolute; right: 16px; bottom: 32px; width: 56px; height: 56px; border-radius: 50%;
+      border: 0; background: var(--accent); color: #fff; font-size: 26px; cursor: pointer;
+      box-shadow: 0 4px 14px rgba(0, 0, 0, 0.3);
+    }
+    .assist-fab:hover { filter: brightness(1.1); }
+    .assist-fab[aria-expanded="true"] { display: none; }
+    .assist-panel {
+      position: absolute; right: 16px; bottom: 32px; width: 340px; max-width: calc(100% - 32px);
+      height: min(480px, calc(100% - 120px)); display: flex; flex-direction: column;
+      border-radius: 12px; background: #fff; box-shadow: 0 8px 28px rgba(0, 0, 0, 0.3); overflow: hidden;
+    }
+    .assist-panel[hidden] { display: none; }
+    .map:has(.assist-panel:not([hidden])) .hint { display: none; } /* 창이 아래 안내 문구를 가리지 않게 */
+    .assist-head { display: flex; align-items: center; gap: 6px; padding: 10px 12px; background: var(--accent); color: #fff; }
+    .assist-head label { flex: 1; font-weight: 700; font-size: 14px; }
+    .assist-head button { border: 0; background: transparent; color: #fff; font: inherit; font-size: 12px; cursor: pointer; padding: 2px 6px; border-radius: 6px; }
+    .assist-head button:hover { background: rgba(255, 255, 255, 0.2); }
+    #assist-close { font-size: 20px; line-height: 1; }
+    .assist-log { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 6px; padding: 10px; overflow-y: auto; background: var(--bg); }
     .assist-msg { padding: 8px 10px; border-radius: 8px; font-size: 13px; white-space: pre-line; }
     .assist-msg.user { align-self: flex-end; max-width: 85%; background: var(--accent); color: #fff; }
-    .assist-msg.assistant { background: #fff; border: 1px solid #bfdbfe; }
+    .assist-msg.assistant { align-self: flex-start; max-width: 92%; background: #fff; border: 1px solid var(--border); }
     .assist-msg.note { color: var(--muted); font-size: 12px; padding: 2px 4px; }
-    #assist-form { display: flex; gap: 6px; }
+    #assist-form { display: flex; gap: 6px; padding: 8px 10px 4px; border-top: 1px solid var(--border); }
     #assist-form textarea {
-      flex: 1; min-height: 44px; padding: 8px 10px; font: inherit; font-size: 13px; resize: vertical;
-      border: 1px solid #bfdbfe; border-radius: 8px; background: #fff; color: var(--text); box-sizing: border-box;
+      flex: 1; padding: 8px 10px; font: inherit; font-size: 13px; resize: none;
+      border: 1px solid var(--border); border-radius: 8px; background: #fff; color: var(--text);
     }
-    #assist-form button, #assist-reset {
+    #assist-form button {
       padding: 8px 12px; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; border-radius: 8px;
       border: 1px solid var(--accent); background: var(--accent); color: #fff;
     }
     #assist-form button:disabled { opacity: 0.6; cursor: wait; }
-    #assist-reset { align-self: flex-start; padding: 4px 10px; font-size: 12px; background: #fff; color: var(--accent); }
+    .assist-note { margin: 0; padding: 0 10px 8px; color: var(--muted); font-size: 10px; }
     .route-verdict { display: block; margin-top: 6px; font-weight: 700; }
     .route-verdict.ok { color: #15803d; }
     .route-verdict.late { color: #b91c1c; }
@@ -195,6 +211,8 @@
       .map { order: -1; height: 55vh; }
       .sidebar { border-right: 0; overflow: visible; }
       .hint { white-space: normal; width: max-content; max-width: calc(100% - 32px); text-align: center; }
+      .assist-fab { bottom: 64px; width: 48px; height: 48px; font-size: 22px; } /* 아래 안내 문구와 겹치지 않게 */
+      .assist-panel { right: 8px; left: 8px; bottom: 8px; width: auto; max-width: none; height: calc(100% - 16px); }
     }
   </style>
 </head>
@@ -213,17 +231,6 @@
         <button type="button" id="alert-parse">AI로 해석하기</button>
       </div>
       <div id="alert-result" hidden></div>
-    </section>
-
-    <section class="assist-box">
-      <label class="step-title" for="assist-input">🤖 AI 대피 도우미</label>
-      <div id="assist-log" class="assist-log" aria-live="polite" hidden></div>
-      <form id="assist-form">
-        <textarea id="assist-input" maxlength="1000" placeholder="예: 광안리 해수욕장에 아이랑 있는데 경보 떴어. 어디로 가야 해?"></textarea>
-        <button type="submit" id="assist-send">보내기</button>
-      </form>
-      <button type="button" id="assist-reset">새 대화</button>
-      <p class="route-note">질문과 위치는 답변을 위해 Anthropic(Claude)·OpenStreetMap 서버로 전송돼요. 실제 상황에서는 재난문자·방송 안내를 먼저 따르세요.</p>
     </section>
 
     <section class="step">
@@ -290,6 +297,22 @@
     <div class="hint"><span class="hint-mouse">드래그: 회전 · 오른쪽 드래그: 이동 · 휠: 확대/축소 · 점 클릭: 대피소 정보</span><span class="hint-touch">한 손가락: 회전 · 두 손가락: 확대·이동 · 점 탭: 정보</span></div>
     <div id="tooltip" hidden></div>
     <div class="attribution">위성사진: Esri, Maxar, Earthstar Geographics</div>
+    <button type="button" id="assist-toggle" class="assist-fab" aria-controls="assist-panel" aria-expanded="false" aria-label="AI 대피 도우미 열기" title="AI 대피 도우미">💬</button>
+    <section id="assist-panel" class="assist-panel" aria-label="AI 대피 도우미" hidden>
+      <div class="assist-head">
+        <label for="assist-input">🤖 AI 대피 도우미</label>
+        <button type="button" id="assist-reset" title="대화를 지우고 새로 시작">새 대화</button>
+        <button type="button" id="assist-close" aria-label="닫기" title="닫기">×</button>
+      </div>
+      <div id="assist-log" class="assist-log" aria-live="polite">
+        <div class="assist-msg note">지금 어디에 누구와 있는지 말해 주면, 걸어서 가장 빨리 갈 수 있는 안전한 대피소를 찾아 지도에 보여 드려요.</div>
+      </div>
+      <form id="assist-form">
+        <textarea id="assist-input" maxlength="1000" rows="2" placeholder="예: 광안리 해수욕장에 아이랑 있는데 경보 떴어. 어디로 가야 해?"></textarea>
+        <button type="submit" id="assist-send">보내기</button>
+      </form>
+      <p class="assist-note">질문과 위치는 답변을 위해 Anthropic(Claude)·OpenStreetMap 서버로 전송돼요. 실제 상황에서는 재난문자·방송 안내를 먼저 따르세요.</p>
+    </section>
     <div id="loading">지형을 불러오는 중…</div>
   </main>
 
