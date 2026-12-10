@@ -82,6 +82,25 @@
     .alert-actions button.secondary { background: #fff; color: #b91c1c; }
     .alert-actions button:disabled { opacity: 0.6; cursor: wait; }
     #alert-result { font-size: 13px; white-space: pre-line; }
+    .assist-box { display: flex; flex-direction: column; gap: 6px; padding: 12px; border-radius: 10px; background: #eff6ff; border: 1px solid #bfdbfe; }
+    .assist-box .step-title { color: #1d4ed8; }
+    .assist-log { display: flex; flex-direction: column; gap: 6px; max-height: 280px; overflow-y: auto; }
+    .assist-log[hidden] { display: none; }
+    .assist-msg { padding: 8px 10px; border-radius: 8px; font-size: 13px; white-space: pre-line; }
+    .assist-msg.user { align-self: flex-end; max-width: 85%; background: var(--accent); color: #fff; }
+    .assist-msg.assistant { background: #fff; border: 1px solid #bfdbfe; }
+    .assist-msg.note { color: var(--muted); font-size: 12px; padding: 2px 4px; }
+    #assist-form { display: flex; gap: 6px; }
+    #assist-form textarea {
+      flex: 1; min-height: 44px; padding: 8px 10px; font: inherit; font-size: 13px; resize: vertical;
+      border: 1px solid #bfdbfe; border-radius: 8px; background: #fff; color: var(--text); box-sizing: border-box;
+    }
+    #assist-form button, #assist-reset {
+      padding: 8px 12px; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; border-radius: 8px;
+      border: 1px solid var(--accent); background: var(--accent); color: #fff;
+    }
+    #assist-form button:disabled { opacity: 0.6; cursor: wait; }
+    #assist-reset { align-self: flex-start; padding: 4px 10px; font-size: 12px; background: #fff; color: var(--accent); }
     .route-verdict { display: block; margin-top: 6px; font-weight: 700; }
     .route-verdict.ok { color: #15803d; }
     .route-verdict.late { color: #b91c1c; }
@@ -194,6 +213,17 @@
         <button type="button" id="alert-parse">AI로 해석하기</button>
       </div>
       <div id="alert-result" hidden></div>
+    </section>
+
+    <section class="assist-box">
+      <label class="step-title" for="assist-input">🤖 AI 대피 도우미</label>
+      <div id="assist-log" class="assist-log" aria-live="polite" hidden></div>
+      <form id="assist-form">
+        <textarea id="assist-input" maxlength="1000" placeholder="예: 광안리 해수욕장에 아이랑 있는데 경보 떴어. 어디로 가야 해?"></textarea>
+        <button type="submit" id="assist-send">보내기</button>
+      </form>
+      <button type="button" id="assist-reset">새 대화</button>
+      <p class="route-note">질문과 위치는 답변을 위해 Anthropic(Claude)·OpenStreetMap 서버로 전송돼요. 실제 상황에서는 재난문자·방송 안내를 먼저 따르세요.</p>
     </section>
 
     <section class="step">

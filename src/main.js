@@ -226,11 +226,11 @@ const mapLinks = (s) => [
   ['구글 지도 길찾기', `https://www.google.com/maps/dir/?api=1&destination=${s.lat},${s.lon}`],
 ];
 
-// 수위 level에서도 안전한 가장 가까운 대피소 3곳 (지역 구분 없이, distance: m)
-async function findNearestSafe(s, level) {
+// 수위 level에서도 안전한 가장 가까운 대피소 limit곳 (지역 구분 없이, distance: m)
+async function findNearestSafe(s, level, limit = 3) {
   if (apiAvailable) {
     try {
-      const res = await fetch(`${API_BASE}/api/shelters/nearest?lat=${s.lat}&lon=${s.lon}&level=${level}&limit=3`);
+      const res = await fetch(`${API_BASE}/api/shelters/nearest?lat=${s.lat}&lon=${s.lon}&level=${level}&limit=${limit}`);
       if (res.ok) return await res.json();
     } catch (err) {
       console.warn('가까운 대피소 API 실패, 브라우저에서 계산해요', err);
@@ -240,7 +240,7 @@ async function findNearestSafe(s, level) {
     .filter((t) => shelterStatus(t.elevation, level) === 'safe')
     .map((t) => ({ ...t, distance: distanceMeters(s, t) }))
     .sort((a, b) => a.distance - b.distance)
-    .slice(0, 3);
+    .slice(0, limit);
 }
 
 // 두 위경도 사이의 거리 (m, 하버사인 공식)
@@ -531,13 +531,14 @@ function clearRoute() {
 }
 
 // 출발점(위경도)에서 직선거리로 가까운 안전 대피소 3곳까지 실제 길을 구해 가장 빨리 걸어가는 곳을 고름
-async function routeFrom(start) {
+// target을 주면 그 대피소까지만 (AI 도우미가 고른 곳)
+async function routeFrom(start, target = null) {
   const id = ++routeId;
   const level = Number(levelInput.value);
   showRouteMessage('대피 경로를 찾는 중…', start);
   drawRoute(start, []);
   try {
-    const candidates = await findNearestSafe(start, level);
+    const candidates = target ? [target] : await findNearestSafe(start, level, 5); // 직선거리와 걷는 시간은 순서가 다를 수 있어 넉넉히
     const routes = await Promise.all(
       candidates.map((t) => fetchWalkingRoute(start, t).then((r) => r && { ...r, target: t }, () => null))
     );
@@ -674,9 +675,10 @@ const alertText = document.getElementById('alert-text');
 const alertResult = document.getElementById('alert-result');
 const alertButton = document.getElementById('alert-parse');
 
+const hhmmOf = (d) => `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+
 document.getElementById('alert-example').addEventListener('click', () => {
-  const t = new Date(Date.now() + 25 * 60000); // 데모용: 25분 뒤 도달
-  const hhmm = `${String(t.getHours()).padStart(2, '0')}:${String(t.getMinutes()).padStart(2, '0')}`;
+  const hhmm = hhmmOf(new Date(Date.now() + 25 * 60000)); // 데모용: 25분 뒤 도달
   alertText.value =
     `[행정안전부] 일본 서쪽 해역 규모 7.6 지진 발생. 부산 동해안 지진해일 경보 발령, 예상 높이 2~3m, ` +
     `최초 도달 예상 ${hhmm}. 해안가 주민은 즉시 높은 곳으로 대피 바랍니다.`;
@@ -730,6 +732,94 @@ async function applyAlert(a) {
   else lines.push('지도에 반영할 지역·높이·시각이 없어요.');
   showAlertResult(lines.join('\n'));
   if (route?.target) renderRoute(Number(levelInput.value));
+}
+
+// ── AI 대피 도우미 (백엔드에서 Claude가 장소 검색·대피소 조회·도보 경로 도구를 골라 씀) ──
+
+const assistLog = document.getElementById('assist-log');
+const assistInput = document.getElementById('assist-input');
+const assistSend = document.getElementById('assist-send');
+let assistTurns = []; // 서버에 보내는 대화 {role: 'user' | 'assistant', text}
+
+function addAssistBubble(role, text) {
+  const div = document.createElement('div');
+  div.className = `assist-msg ${role}`;
+  div.textContent = text.replaceAll('**', ''); // 굵게 표시(마크다운)는 글자로 보이지 않게 뺌
+  assistLog.append(div);
+  assistLog.hidden = false;
+  div.scrollIntoView({ block: 'nearest' });
+  return div;
+}
+
+document.getElementById('assist-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const text = assistInput.value.trim();
+  if (!text || assistSend.disabled) return;
+  if (!apiAvailable) return void addAssistBubble('note', '백엔드 서버가 꺼져 있어 AI 도우미를 쓸 수 없어요.');
+  assistTurns.push({ role: 'user', text });
+  addAssistBubble('user', text);
+  assistInput.value = '';
+  assistSend.disabled = true;
+  const waiting = addAssistBubble('note', 'AI가 장소·대피소·걷는 길을 확인하는 중… (10~20초)');
+  try {
+    const res = await fetch(`${API_BASE}/api/assist`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        messages: assistTurns,
+        context: {
+          lat: route?.start?.lat ?? null,
+          lon: route?.start?.lon ?? null,
+          level: Number(levelInput.value),
+          arrivalTime: alertArrival ? hhmmOf(alertArrival) : '',
+          now: hhmmOf(new Date()),
+        },
+      }),
+    });
+    const data = await res.json();
+    waiting.remove();
+    if (!res.ok) {
+      assistTurns.pop(); // 실패한 질문은 대화에서 빼서 다시 보낼 수 있게
+      addAssistBubble('note', data.message || 'AI 도우미가 답하지 못했어요.');
+      return;
+    }
+    assistTurns.push({ role: 'assistant', text: data.reply });
+    addAssistBubble('assistant', data.reply);
+    if (data.map) await showAssistMap(data.map);
+  } catch (err) {
+    console.error(err);
+    waiting.remove();
+    assistTurns.pop();
+    addAssistBubble('note', '서버에 연결하지 못했어요. 잠시 뒤 다시 시도해 주세요.');
+  } finally {
+    assistSend.disabled = false;
+  }
+});
+
+// Enter로 보내기, Shift+Enter는 줄바꿈 (한글 조합 중 Enter는 무시)
+assistInput.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+    e.preventDefault();
+    document.getElementById('assist-form').requestSubmit();
+  }
+});
+
+document.getElementById('assist-reset').addEventListener('click', () => {
+  assistTurns = [];
+  assistLog.replaceChildren();
+  assistLog.hidden = true;
+});
+
+// AI가 고른 결과를 지도에: 지역 이동 → 수위 → 출발점에서 그 대피소까지 경로
+async function showAssistMap(m) {
+  if (m.shelter.region !== regionSelect.value) {
+    regionSelect.value = m.shelter.region;
+    await loadRegion(m.shelter.region);
+  }
+  clearTimeout(rerouteTimer); // 수위 변경으로 예약된 '가장 빠른 곳' 재계산이 AI의 선택을 덮지 않게
+  levelInput.value = m.level;
+  updateStats();
+  await routeFrom(m.start, m.shelter);
 }
 routePickButton.addEventListener('click', () => setPicking(!picking));
 

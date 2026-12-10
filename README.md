@@ -17,6 +17,7 @@
 - **가까운 안전 대피소 안내**: 침수·위험 대피소를 누르면 그 수위에서도 안전한 가장 가까운 대피소 3곳과 거리를 보여 주고, 누르면 그 대피소로 이동 (다른 지역이면 지역도 자동 전환)
 - **도보 대피 경로**: 내 위치(GPS)나 지도에서 고른 지점에서 출발해, 그 수위에서도 안전한 대피소 중 실제 도로로 가장 빨리 걸어갈 수 있는 곳까지 경로를 3D 지도에 그리고 도보 시간·거리를 표시. 수위를 바꾸면 경로를 다시 계산하고, 구글 지도 도보 길 안내로 바로 이동
 - **재난문자 AI 해석**: 받은 지진해일 재난문자를 붙여 넣으면 Claude(LLM)가 경보 종류·지역·예상 높이·도달 시각을 정해진 형식(구조화 출력)으로 뽑아, 지역과 수위를 자동으로 설정. 대피 경로를 찾으면 도보 시간과 도달까지 남은 시간을 비교해 제때 도착할 수 있는지, 아니면 근처 건물로 수직 대피해야 하는지 안내. AI 결과도 서버에서 한 번 더 검증 (지역은 DB에 있는 이름만, 높이·시각은 범위·형식 확인)
+- **AI 대피 도우미**: "광안리에 아이랑 있는데 경보 떴어"처럼 상황을 말하면, Claude가 장소 검색 · 안전 대피소 조회 · 도보 경로 계산 도구를 스스로 골라 쓰고 걷는 시간이 가장 짧은 대피소를 추천. 추천 결과는 지역 · 수위 · 경로로 3D 지도에 바로 표시되고, 동행자(아이 · 노인 · 부상자)와 해일 도달 시각을 고려해 수직 대피 여부까지 안내. 이어지는 질문도 앞의 대화를 기억해 답함. 대피소 · 거리 · 시간은 도구 결과만 쓰도록 해 지어낸 정보가 섞이지 않게 함
 
 ## 조작법
 
@@ -35,6 +36,7 @@
 | 목록 클릭 | 해당 대피소로 이동 |
 | 📍 내 위치에서 | 현재 위치에서 대피 경로 찾기 |
 | 🗺️ 지도에서 고르기 → 지도 클릭 | 누른 곳에서 대피 경로 찾기 |
+| AI 대피 도우미에 상황 입력 → 보내기 (Enter) | 추천 대피소 안내와 지도에 경로 표시, 이어서 질문 가능 |
 | 재난문자 붙여 넣기 → AI로 해석하기 | 지역·수위 자동 설정 (예시 문자 넣기로 시연 가능) |
 | 수위 버튼 | 평상시 · +1m · +5m · +10m · +20m 바로 적용 |
 
@@ -58,17 +60,19 @@ backend/            Spring Boot + PostGIS 대피소 API
 | `GET /api/shelters` | 전체 대피소 |
 | `GET /api/shelters?bbox=minLon,minLat,maxLon,maxLat` | 지도 범위 안의 대피소 |
 | `GET /api/shelters/nearest?lat=..&lon=..&level=5` | 수위 5m에서도 안전한 가까운 대피소 3곳과 거리(m) |
+| `POST /api/assist` `{"messages": [...], "context": {...}}` | AI 대피 도우미 답변과 지도에 표시할 출발점 · 대피소 · 수위 |
 | `POST /api/alerts/parse` `{"text": "재난문자"}` | 경보 종류, 지역, 예상 높이(m), 도달 시각(HH:mm), 한 줄 요약 |
 
 ## 기술 스택
 
 - 프론트엔드: JavaScript (ES Modules) · WebGL2 · GLSL ES 3.0
 - 백엔드: Java 17 · Spring Boot 4 · PostgreSQL + PostGIS · Flyway · Docker Compose
-- AI: Claude API (Anthropic Java SDK, 구조화 출력)
+- AI: Claude API (Anthropic Java SDK, 구조화 출력, 도구 사용 에이전트 루프)
 
 ## 데이터 출처
 
 - 지형: [AWS Terrain Tiles](https://registry.opendata.aws/terrain-tiles/)
 - 위성사진: Esri World Imagery (Esri, Maxar, Earthstar Geographics)
 - 대피소: 행정안전부 지진해일 긴급대피장소
+- 장소 검색: [Nominatim](https://nominatim.org/) (OpenStreetMap)
 - 도보 경로: [OSRM](https://project-osrm.org/) (routing.openstreetmap.de) · © [OpenStreetMap](https://www.openstreetmap.org/copyright) 기여자
