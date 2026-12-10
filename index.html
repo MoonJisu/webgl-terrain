@@ -53,6 +53,21 @@
       border: 1px solid var(--border); border-radius: 999px; background: #fff; color: var(--text);
     }
     .presets button:hover { border-color: var(--accent); color: var(--accent); }
+    .step-desc { margin: 0; color: var(--muted); font-size: 13px; }
+    .route-buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+    .route-buttons button {
+      padding: 10px 8px; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer;
+      border: 1px solid var(--accent); border-radius: 8px; background: #fff; color: var(--accent);
+    }
+    .route-buttons button:hover, .route-buttons button[aria-pressed="true"] { background: var(--accent); color: #fff; }
+    #route-result { padding: 10px 12px; border-radius: 8px; background: #fff7ed; border: 1px solid #fed7aa; font-size: 13px; }
+    #route-result .route-time { display: block; font-size: 20px; font-weight: 700; color: #c2410c; }
+    #route-result .route-actions { display: flex; gap: 6px; margin-top: 8px; }
+    #route-result .route-actions > * {
+      flex: 1; padding: 6px 8px; border-radius: 6px; font: inherit; font-size: 12px; font-weight: 600; text-align: center;
+      text-decoration: none; cursor: pointer; border: 1px solid #fed7aa; background: #fff; color: #c2410c;
+    }
+    .route-note { margin: 0; color: var(--muted); font-size: 11px; }
     .cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
     .card { padding: 10px; border: 1px solid var(--border); border-radius: 8px; }
     .card b { display: block; font-size: 18px; }
@@ -184,6 +199,17 @@
         <li><span class="dot" style="background: var(--flooded)"></span>침수</li>
         <li><span class="swatch" style="background: var(--flood-land)"></span>새로 잠긴 땅</li>
       </ul>
+    </section>
+
+    <section class="step">
+      <h2 class="step-title"><span class="step-num">4</span>대피 경로 찾기</h2>
+      <p class="step-desc">지금 수위에서도 안전한 가장 가까운 대피소까지 걸어가는 길을 찾아요.</p>
+      <div class="route-buttons">
+        <button type="button" id="route-locate">📍 내 위치에서</button>
+        <button type="button" id="route-pick" aria-pressed="false">🗺️ 지도에서 고르기</button>
+      </div>
+      <div id="route-result" hidden></div>
+      <p class="route-note">출발 위치는 경로 계산을 위해 OpenStreetMap 경로 서버로 전송돼요. 경로: OSRM · © OpenStreetMap 기여자</p>
     </section>
 
     <section class="step list-step">

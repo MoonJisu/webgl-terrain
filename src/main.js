@@ -4,6 +4,7 @@ import { loadTerrainTiles, loadImagery, fitBounds } from './geo/tiles.js';
 import { perspective, multiply, normalize } from './render/mat4.js';
 import { createCamera } from './render/camera.js';
 import { createMarkers } from './render/markers.js';
+import { createRoute } from './render/route.js';
 import { shelterStatus, floodMask, floodedAreaKm2 } from './flood.js';
 
 const canvas = document.getElementById('c');
@@ -27,6 +28,7 @@ const terrainBuffers = [0, 1, 2].map((loc) => {
 gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer()); // 인덱스 버퍼는 VAO에 연결됨
 gl.bindVertexArray(null);
 const markers = createMarkers(gl);
+const routeLayer = createRoute(gl);
 
 // 위성사진 텍스처: 못 받으면 회색 한 픽셀로 대신 (지형 모양은 그대로 보임)
 const imageryTexture = gl.createTexture();
@@ -85,6 +87,8 @@ let terrainW = 0, terrainD = 0; // heights의 가로·세로 칸 수
 let metersPerPixel = 1;
 let indexCount = 0;
 let placed = []; // 현재 지역의 대피소 + 메시 좌표
+let toMesh = (lon, lat) => ({ x: 0, z: 0 });    // 위경도 → 메시 좌표
+let toLonLat = (x, z) => ({ lon: 0, lat: 0 });  // 메시 좌표 → 위경도
 
 // 백엔드(매일 공공데이터 동기화)에서 받고, 서버가 꺼져 있으면 저장해 둔 파일로 대신
 const API_BASE = 'http://localhost:8080';
@@ -167,6 +171,13 @@ async function loadRegion(region) {
       new Float32Array(placed.flatMap((s) => [s.x, tiles.heights[Math.round(s.py) * N + Math.round(s.px)] + 2, s.z])), // 지면보다 살짝 위
       new Float32Array(placed.map((s) => s.elevation))
     );
+
+    toMesh = (lon, lat) => {
+      const p = tiles.project(lon, lat);
+      return { x: p.px - x0 - halfX, z: p.py - y0 - halfZ };
+    };
+    toLonLat = (x, z) => tiles.unproject(x + halfX + x0, z + halfZ + y0);
+    clearRoute();
 
     heights = cropped;
     terrainW = w;
@@ -392,11 +403,19 @@ function select(i) {
   shelterList.querySelector('.selected')?.scrollIntoView({ block: 'nearest' });
 }
 
-levelInput.addEventListener('input', updateStats);
+// 수위가 바뀌면 안전한 대피소도 달라지므로 경로도 다시 찾음 (슬라이더를 끄는 동안은 기다림)
+let rerouteTimer = 0;
+function onLevelChange() {
+  updateStats();
+  if (!route?.start) return;
+  clearTimeout(rerouteTimer);
+  rerouteTimer = setTimeout(() => routeFrom(route.start), 400);
+}
+levelInput.addEventListener('input', onLevelChange);
 for (const button of document.querySelectorAll('[data-level]')) {
   button.addEventListener('click', () => {
     levelInput.value = button.dataset.level;
-    updateStats();
+    onLevelChange();
   });
 }
 const lightDir = normalize([0.5, 0.8, 0.3]);
@@ -422,7 +441,7 @@ canvas.addEventListener('pointermove', (e) => {
   const i = e.buttons || !lastViewProj
     ? -1
     : markers.pick(lastViewProj, e.offsetX, e.offsetY, canvas.clientWidth, canvas.clientHeight);
-  canvas.style.cursor = i >= 0 ? 'pointer' : '';
+  canvas.style.cursor = picking ? 'crosshair' : i >= 0 ? 'pointer' : '';
   tooltip.hidden = i < 0 || i === selectedIndex; // 선택된 곳은 팝업이 이미 보임
   if (tooltip.hidden) return;
   tooltip.textContent = placed[i].name;
@@ -434,9 +453,186 @@ canvas.addEventListener('pointerleave', () => { tooltip.hidden = true; });
 // 점을 누르면 선택, 빈 곳을 누르면 선택 해제
 canvas.addEventListener('click', (e) => {
   if (camera.dragged || !lastViewProj) return; // 드래그로 회전한 경우는 클릭이 아님
+  if (picking) {
+    const g = pickGround(lastViewProj, e.offsetX, e.offsetY, canvas.clientWidth, canvas.clientHeight);
+    if (!g) return;
+    setPicking(false);
+    routeFrom(toLonLat(g.x, g.z));
+    return;
+  }
   select(markers.pick(lastViewProj, e.offsetX, e.offsetY, canvas.clientWidth, canvas.clientHeight));
   tooltip.hidden = true;
 });
+
+// ── 대피 경로 ──────────────────────────────────────────────
+
+// 화면 좌표 아래의 지형 지점 (메시 좌표): 커서 근처에 보이는 격자점 중 카메라에 가장 가까운 것 = 앞쪽 산비탈
+function pickGround(m, sx, sy, width, height, radius = 12) {
+  const halfX = (terrainW - 1) / 2, halfZ = (terrainD - 1) / 2;
+  let best = null, bestW = Infinity;
+  for (let row = 0; row < terrainD; row++)
+    for (let col = 0; col < terrainW; col++) {
+      const x = col - halfX, y = heights[row * terrainW + col], z = row - halfZ;
+      const w = m[3] * x + m[7] * y + m[11] * z + m[15];
+      if (w <= 0 || w >= bestW) continue;
+      const px = (((m[0] * x + m[4] * y + m[8] * z + m[12]) / w) * 0.5 + 0.5) * width;
+      const py = (0.5 - ((m[1] * x + m[5] * y + m[9] * z + m[13]) / w) * 0.5) * height;
+      if (Math.hypot(px - sx, py - sy) > radius) continue;
+      bestW = w;
+      best = { x, z };
+    }
+  return best;
+}
+
+// 메시 좌표의 지면 높이 (가장 가까운 격자점), 지형 밖이면 null
+function groundY(x, z) {
+  const col = Math.round(x + (terrainW - 1) / 2), row = Math.round(z + (terrainD - 1) / 2);
+  if (col < 0 || row < 0 || col >= terrainW || row >= terrainD) return null;
+  return heights[row * terrainW + col];
+}
+
+// 두 위경도 사이 도보 경로 (distance: m, duration: 초, path: [[lon, lat], ...]), 길이 없으면 null
+// shortcut: 공개 데모 서버라 트래픽이 많은 서비스에는 못 씀, 정식 공개 전 자체 경로 서버(pgRouting·OSRM)로 교체
+async function fetchWalkingRoute(a, b) {
+  const res = await fetch(
+    `https://routing.openstreetmap.de/routed-foot/route/v1/foot/${a.lon},${a.lat};${b.lon},${b.lat}?overview=full&geometries=geojson`
+  );
+  if (!res.ok) throw new Error(`경로 서버 HTTP ${res.status}`);
+  const data = await res.json();
+  const r = data.code === 'Ok' ? data.routes?.[0] : null;
+  return r ? { distance: r.distance, duration: r.duration, path: r.geometry.coordinates } : null;
+}
+
+const routeResult = document.getElementById('route-result');
+const routePickButton = document.getElementById('route-pick');
+let route = null; // { start, target?, distance?, duration?, message? }
+let routeId = 0;
+let picking = false;
+
+function setPicking(on) {
+  picking = on;
+  routePickButton.setAttribute('aria-pressed', String(on));
+  canvas.style.cursor = on ? 'crosshair' : '';
+  if (on) showRouteMessage('지도에서 출발할 곳을 눌러 주세요.');
+}
+
+function showRouteMessage(message, start = route?.start) {
+  route = { start, message };
+  routeResult.hidden = false;
+  routeResult.textContent = message;
+}
+
+function clearRoute() {
+  routeId++;
+  route = null;
+  routeResult.hidden = true;
+  routeLayer.setData(new Float32Array(0));
+}
+
+// 출발점(위경도)에서 직선거리로 가까운 안전 대피소 3곳까지 실제 길을 구해 가장 빨리 걸어가는 곳을 고름
+async function routeFrom(start) {
+  const id = ++routeId;
+  const level = Number(levelInput.value);
+  showRouteMessage('대피 경로를 찾는 중…', start);
+  drawRoute(start, []);
+  try {
+    const candidates = await findNearestSafe(start, level);
+    const routes = await Promise.all(
+      candidates.map((t) => fetchWalkingRoute(start, t).then((r) => r && { ...r, target: t }, () => null))
+    );
+    if (id !== routeId) return; // 그사이 다른 출발점·수위·지역으로 바뀜
+    const best = routes.filter(Boolean).sort((a, b) => a.duration - b.duration)[0];
+    if (!best) {
+      showRouteMessage(candidates.length ? '걸어서 갈 수 있는 길을 찾지 못했어요. 잠시 뒤 다시 시도해 주세요.' : '이 수위에서 안전한 대피소가 없어요.', start);
+      return;
+    }
+    route = { start, ...best };
+    drawRoute(start, best.path);
+    renderRoute(level);
+    // 출발점과 대피소가 함께 보이게
+    const a = toMesh(start.lon, start.lat), b = toMesh(best.target.lon, best.target.lat);
+    camera.focus((a.x + b.x) / 2, (a.z + b.z) / 2, Math.max(150, Math.hypot(a.x - b.x, a.z - b.z) * 1.6));
+  } catch (err) {
+    console.error(err);
+    if (id === routeId) showRouteMessage('경로 서버에 연결하지 못했어요. 잠시 뒤 다시 시도해 주세요.', start);
+  }
+}
+
+// 경로를 0.6칸 간격의 점으로 촘촘히 바꿔 지면 위에 올림 (지형 밖 부분은 생략)
+function drawRoute(start, path) {
+  const s = toMesh(start.lon, start.lat);
+  const points = [s.x, (groundY(s.x, s.z) ?? 0) + 3, s.z];
+  const mesh = path.map(([lon, lat]) => toMesh(lon, lat));
+  for (let i = 1; i < mesh.length; i++) {
+    const a = mesh[i - 1], b = mesh[i];
+    const steps = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.z - a.z) / 0.6));
+    for (let k = 0; k < steps; k++) {
+      const x = a.x + ((b.x - a.x) * k) / steps, z = a.z + ((b.z - a.z) * k) / steps;
+      const y = groundY(x, z);
+      if (y !== null) points.push(x, y + 2, z);
+    }
+  }
+  routeLayer.setData(new Float32Array(points));
+}
+
+function renderRoute(level) {
+  const t = route.target;
+  const time = document.createElement('span');
+  time.className = 'route-time';
+  time.textContent = `도보 약 ${Math.max(1, Math.round(route.duration / 60))}분 · ${formatDistance(route.distance)}`;
+  const dest = document.createElement('div');
+  dest.textContent = `→ ${t.name} (해발 ${t.elevation}m, ${marginText(t, level)})`;
+  const actions = document.createElement('div');
+  actions.className = 'route-actions';
+  const show = document.createElement('button');
+  show.type = 'button';
+  show.textContent = '대피소 보기';
+  show.addEventListener('click', () => goToShelter(t));
+  const google = document.createElement('a');
+  google.href = `https://www.google.com/maps/dir/?api=1&origin=${route.start.lat},${route.start.lon}&destination=${t.lat},${t.lon}&travelmode=walking`;
+  google.target = '_blank';
+  google.rel = 'noopener noreferrer';
+  google.textContent = '구글 지도로 길 안내';
+  actions.append(show, google);
+  routeResult.hidden = false;
+  routeResult.replaceChildren(time, dest, actions);
+}
+
+// 지금 지도 안의 위치인지
+function insideTerrain(p) {
+  const m = toMesh(p.lon, p.lat);
+  return Math.abs(m.x) <= (terrainW - 1) / 2 && Math.abs(m.z) <= (terrainD - 1) / 2;
+}
+
+// 내 위치: 지금 지역 밖이면 가장 가까운 대피소가 있는 지역으로 바꾼 뒤 경로 찾기
+const NEAR_COAST_METERS = 20000;
+function locateMe() {
+  setPicking(false);
+  if (!navigator.geolocation) return showRouteMessage('이 브라우저는 위치 확인을 지원하지 않아요. 지도에서 골라 주세요.');
+  showRouteMessage('현재 위치를 확인하는 중…', null);
+  navigator.geolocation.getCurrentPosition(
+    async (pos) => {
+      const start = { lat: pos.coords.latitude, lon: pos.coords.longitude };
+      if (!insideTerrain(start)) {
+        const nearestShelter = allShelters.reduce((a, b) => (distanceMeters(start, a) <= distanceMeters(start, b) ? a : b));
+        if (distanceMeters(start, nearestShelter) > NEAR_COAST_METERS) {
+          return showRouteMessage('현재 위치 근처(20km 안)에 지진해일 대피소 정보가 없어요. 지도에서 출발점을 골라 주세요.', null);
+        }
+        regionSelect.value = nearestShelter.region;
+        await loadRegion(nearestShelter.region);
+        if (!insideTerrain(start)) return showRouteMessage('현재 위치가 지도 범위 밖이에요. 지도에서 출발점을 골라 주세요.', null);
+      }
+      routeFrom(start);
+    },
+    (err) => showRouteMessage(
+      err.code === err.PERMISSION_DENIED ? '위치 권한이 거부됐어요. 브라우저 설정에서 허용하거나 지도에서 골라 주세요.' : '위치를 확인하지 못했어요. 지도에서 골라 주세요.',
+      null
+    ),
+    { enableHighAccuracy: true, timeout: 10000 }
+  );
+}
+document.getElementById('route-locate').addEventListener('click', locateMe);
+routePickButton.addEventListener('click', () => setPicking(!picking));
 
 gl.enable(gl.DEPTH_TEST);
 gl.clearColor(0.6, 0.75, 0.9, 1); // 하늘색
@@ -476,6 +672,7 @@ function frame(now) {
   gl.drawElements(gl.TRIANGLES, indexCount, gl.UNSIGNED_INT, 0);
 
   markers.draw(viewProj, levelMeters, selectedIndex);
+  routeLayer.draw(viewProj);
 
   // 팝업이 선택한 마커를 따라다니게, 카메라 뒤로 가면 숨김
   if (selectedIndex >= 0) {

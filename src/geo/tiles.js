@@ -83,7 +83,19 @@ export async function loadTerrainTiles(lon, lat, z) {
     return { px, py, x: px - half, z: py - half };
   };
 
-  return { heights, n, metersPerPixel, project };
+  // 높이 배열 안의 픽셀 위치 → 위경도 (project의 반대, Web Mercator 역변환)
+  const unproject = (px, py) => {
+    const tiles = 2 ** z;
+    const wx = (px + originX) / TILE, wy = (py + originY) / TILE;
+    return {
+      lon: (wx / tiles) * 360 - 180,
+      lat: (Math.atan(Math.sinh(Math.PI * (1 - (2 * wy) / tiles))) * 180) / Math.PI,
+    };
+  };
+  const back = unproject(project(lon, lat).px, project(lon, lat).py);
+  console.assert(Math.abs(back.lon - lon) < 1e-9 && Math.abs(back.lat - lat) < 1e-9, 'unproject: project의 반대');
+
+  return { heights, n, metersPerPixel, project, unproject };
 }
 // 같은 3×3 타일 범위의 위성사진 (한 단계 더 확대한 6×6장 → 1536px, 지형보다 선명하게)
 const imageryUrl = (z, x, y) =>
