@@ -152,6 +152,8 @@
     .popup-links a:hover { background: #e8f0fe; }
 
     /* 좁은 화면: 지도 위, 패널 아래 */
+    .hint-touch { display: none; }
+    @media (pointer: coarse) { .hint-mouse { display: none; } .hint-touch { display: inline; } }
     @media (max-width: 760px) {
       body { grid-template-columns: 1fr; grid-template-rows: 55vh auto; overflow: auto; height: auto; }
       .map { order: -1; height: 55vh; }
@@ -228,7 +230,7 @@
       <button type="button" id="zoom-out" aria-label="축소" title="축소">−</button>
       <button type="button" id="reset-view" aria-label="전체 보기" title="전체 보기">⟲</button>
     </div>
-    <div class="hint">드래그: 회전 · 오른쪽 드래그: 이동 · 휠: 확대/축소 · 점 클릭: 대피소 정보</div>
+    <div class="hint"><span class="hint-mouse">드래그: 회전 · 오른쪽 드래그: 이동 · 휠: 확대/축소 · 점 클릭: 대피소 정보</span><span class="hint-touch">한 손가락: 회전 · 두 손가락: 확대·이동 · 점 탭: 정보</span></div>
     <div id="tooltip" hidden></div>
     <div class="attribution">위성사진: Esri, Maxar, Earthstar Geographics</div>
     <div id="loading">지형을 불러오는 중…</div>

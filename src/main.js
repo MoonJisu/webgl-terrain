@@ -400,7 +400,8 @@ function select(i) {
   selectedIndex = i;
   popup.hidden = i < 0;
   updateStats();
-  shelterList.querySelector('.selected')?.scrollIntoView({ block: 'nearest' });
+  // 휴대폰 화면에서는 페이지 전체가 스크롤돼서, 목록으로 끌려 내려가 지도가 사라지지 않게 함 (index.html의 760px 기준과 같음)
+  if (!matchMedia('(max-width: 760px)').matches) shelterList.querySelector('.selected')?.scrollIntoView({ block: 'nearest' });
 }
 
 // 수위가 바뀌면 안전한 대피소도 달라지므로 경로도 다시 찾음 (슬라이더를 끄는 동안은 기다림)

@@ -10,33 +10,54 @@ export function createCamera(canvas) {
   let yaw = Math.PI / 2;      // 남쪽에서 북쪽을 바라봄
   let pitch = 0.5;            // 내려다보는 각도 (라디안)
   let distance = 600;
-  let dragging = false;
   let panning = false;        // 오른쪽 버튼(또는 Shift) 드래그는 회전 대신 이동
   let moved = 0;              // 이번 드래그에서 움직인 거리 (클릭과 구분용)
   const keys = new Set();
+  // 화면에 닿은 손가락(마우스) 위치: 한 개면 회전·이동, 두 개면 벌리고 오므려 확대 + 함께 끌어 이동
+  // (터치는 movementX가 브라우저마다 0일 수 있어 위치 차이를 직접 계산)
+  const pointers = new Map();
+
+  // 화면에서 (dx, dy)픽셀 끈 만큼 땅이 따라오게, 멀리서 볼수록 크게
+  function pan(dx, dy) {
+    const k = (1.15 * distance) / canvas.clientHeight; // 시야각 60°에서 화면 1픽셀 ≈ 땅 위 거리
+    const my = dy / Math.max(Math.sin(pitch), 0.3); // 비스듬히 볼수록 앞뒤가 눌려 보이는 만큼 보정
+    const fx = -Math.cos(yaw), fz = -Math.sin(yaw); // 화면 위쪽 = 지면 위 앞쪽
+    target[0] += (fz * dx + fx * my) * k;
+    target[2] += (-fx * dx + fz * my) * k;
+  }
+  const spread = () => {
+    const [a, b] = [...pointers.values()];
+    return { d: Math.hypot(a.x - b.x, a.y - b.y), x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+  };
 
   canvas.addEventListener('pointerdown', (e) => {
-    dragging = true;
+    if (pointers.size === 0) moved = 0;
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     panning = e.button === 2 || e.shiftKey;
-    moved = 0;
     canvas.setPointerCapture(e.pointerId); // 캔버스 밖으로 나가도 드래그 유지
   });
-  canvas.addEventListener('pointerup', () => { dragging = false; });
+  const release = (e) => pointers.delete(e.pointerId);
+  canvas.addEventListener('pointerup', release);
+  canvas.addEventListener('pointercancel', release);
   canvas.addEventListener('contextmenu', (e) => e.preventDefault()); // 오른쪽 드래그 때 메뉴가 뜨지 않게
   canvas.addEventListener('pointermove', (e) => {
-    if (!dragging) return;
-    moved += Math.abs(e.movementX) + Math.abs(e.movementY);
-    if (panning) {
-      // 지도를 손으로 끄는 느낌: 커서 방향으로 땅이 따라오게, 멀리서 볼수록 크게
-      const k = (1.15 * distance) / canvas.clientHeight; // 시야각 60°에서 화면 1픽셀 ≈ 땅 위 거리
-      const my = e.movementY / Math.max(Math.sin(pitch), 0.3); // 비스듬히 볼수록 앞뒤가 눌려 보이는 만큼 보정
-      const fx = -Math.cos(yaw), fz = -Math.sin(yaw); // 화면 위쪽 = 지면 위 앞쪽
-      target[0] += (fz * e.movementX + fx * my) * k;
-      target[2] += (-fx * e.movementX + fz * my) * k;
+    const p = pointers.get(e.pointerId);
+    if (!p) return;
+    const before = pointers.size === 2 ? spread() : null;
+    const dx = e.clientX - p.x, dy = e.clientY - p.y;
+    p.x = e.clientX;
+    p.y = e.clientY;
+    moved += Math.abs(dx) + Math.abs(dy);
+    if (before) {
+      const after = spread();
+      if (after.d > 0 && before.d > 0) distance = clamp((distance * before.d) / after.d, 50, 1500);
+      pan(after.x - before.x, after.y - before.y);
       return;
     }
-    yaw -= e.movementX * 0.005;
-    pitch = clamp(pitch + e.movementY * 0.005, 0.05, 1.5); // 땅 밑으로, 수직 넘어로 가지 않게
+    if (pointers.size > 2) return;
+    if (panning) return pan(dx, dy);
+    yaw -= dx * 0.005;
+    pitch = clamp(pitch + dy * 0.005, 0.05, 1.5); // 땅 밑으로, 수직 넘어로 가지 않게
   });
   canvas.addEventListener('wheel', (e) => {
     e.preventDefault(); // 페이지 스크롤 막기
