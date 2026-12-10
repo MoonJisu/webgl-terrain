@@ -578,6 +578,7 @@ function drawRoute(start, path) {
 
 function renderRoute(level) {
   const t = route.target;
+  const verdict = alertArrival ? routeVerdict(route.duration, alertArrival) : null;
   const time = document.createElement('span');
   time.className = 'route-time';
   time.textContent = `도보 약 ${Math.max(1, Math.round(route.duration / 60))}분 · ${formatDistance(route.distance)}`;
@@ -596,7 +597,7 @@ function renderRoute(level) {
   google.textContent = '구글 지도로 길 안내';
   actions.append(show, google);
   routeResult.hidden = false;
-  routeResult.replaceChildren(time, dest, actions);
+  routeResult.replaceChildren(time, dest, ...(verdict ? [verdict] : []), actions);
 }
 
 // 지금 지도 안의 위치인지
@@ -633,6 +634,103 @@ function locateMe() {
   );
 }
 document.getElementById('route-locate').addEventListener('click', locateMe);
+
+// ── 재난문자 해석 (백엔드가 Claude로 지역·예상 높이·도달 시각을 뽑아 줌) ──
+
+let alertArrival = null; // 해일 도달 예상 시각 (Date), 모르면 null
+
+// "14:32" → 오늘 그 시각 (자정 넘어가는 문자는 고려 안 함)
+function todayAt(hhmm) {
+  const [h, m] = hhmm.split(':').map(Number);
+  const d = new Date();
+  d.setHours(h, m, 0, 0);
+  return d;
+}
+
+// 도보 시간(초)과 도달 시각을 비교해 판정 문구
+function routeVerdict(durationSec, arrival, now = new Date()) {
+  const left = (arrival - now) / 60000, walk = durationSec / 60;
+  const el = document.createElement('span');
+  el.className = 'route-verdict';
+  if (left <= 0) {
+    el.classList.add('late');
+    el.textContent = '⚠️ 해일 도달 예상 시각이 지났어요. 지금 바로 가까운 튼튼한 건물 3층 이상으로 올라가세요.';
+  } else if (walk <= left) {
+    el.classList.add('ok');
+    el.textContent = `✅ 해일 도달(${Math.floor(left)}분 남음) 전에 도착할 수 있어요. 지금 출발하세요.`;
+  } else {
+    el.classList.add('late');
+    el.textContent = `⚠️ 해일 도달(${Math.floor(left)}분 남음) 전에 걸어서 도착하기 어려워요. 가까운 튼튼한 건물 3층 이상으로 수직 대피하세요.`;
+  }
+  return el;
+}
+{
+  const at = new Date(2026, 0, 1, 14, 0);
+  console.assert(routeVerdict(600, new Date(at.getTime() + 20 * 60000), at).classList.contains('ok'), 'routeVerdict: 10분 걸음 < 20분 남음');
+  console.assert(routeVerdict(1800, new Date(at.getTime() + 20 * 60000), at).classList.contains('late'), 'routeVerdict: 30분 걸음 > 20분 남음');
+}
+
+const alertText = document.getElementById('alert-text');
+const alertResult = document.getElementById('alert-result');
+const alertButton = document.getElementById('alert-parse');
+
+document.getElementById('alert-example').addEventListener('click', () => {
+  const t = new Date(Date.now() + 25 * 60000); // 데모용: 25분 뒤 도달
+  const hhmm = `${String(t.getHours()).padStart(2, '0')}:${String(t.getMinutes()).padStart(2, '0')}`;
+  alertText.value =
+    `[행정안전부] 일본 서쪽 해역 규모 7.6 지진 발생. 부산 동해안 지진해일 경보 발령, 예상 높이 2~3m, ` +
+    `최초 도달 예상 ${hhmm}. 해안가 주민은 즉시 높은 곳으로 대피 바랍니다.`;
+});
+
+alertButton.addEventListener('click', async () => {
+  const text = alertText.value.trim();
+  if (!text) return showAlertResult('재난문자 내용을 붙여 넣어 주세요.');
+  if (!apiAvailable) return showAlertResult('백엔드 서버가 꺼져 있어 재난문자 해석을 쓸 수 없어요.');
+  alertButton.disabled = true;
+  showAlertResult('AI가 재난문자를 읽는 중…');
+  try {
+    const res = await fetch(`${API_BASE}/api/alerts/parse`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text }),
+    });
+    const data = await res.json();
+    if (!res.ok) return showAlertResult(data.message || '재난문자를 해석하지 못했어요.');
+    await applyAlert(data);
+  } catch (err) {
+    console.error(err);
+    showAlertResult('서버에 연결하지 못했어요. 잠시 뒤 다시 시도해 주세요.');
+  } finally {
+    alertButton.disabled = false;
+  }
+});
+
+function showAlertResult(message) {
+  alertResult.hidden = false;
+  alertResult.textContent = message;
+}
+
+// 해석 결과를 지도에 반영: 지역 이동 → 수위 설정 → 도달 시각 기억
+async function applyAlert(a) {
+  const lines = [`${a.alertType || '재난문자'}: ${a.summary}`];
+  if (a.regions.length && !a.regions.includes(regionSelect.value)) {
+    regionSelect.value = a.regions[0];
+    await loadRegion(a.regions[0]);
+  }
+  if (a.regions.length) lines.push(`지역: ${a.regions.join(', ')}`);
+  if (a.waveHeightMeters > 0) {
+    // shortcut: 예상 해일 높이를 그대로 수위로 씀, 실제로는 해안 지형에 따라 더 높이 밀려 올라올 수 있음
+    levelInput.value = Math.min(Number(levelInput.max), a.waveHeightMeters);
+    onLevelChange();
+    lines.push(`예상 높이 ${a.waveHeightMeters}m → 수위 ${Number(levelInput.value).toFixed(1)}m로 설정`);
+  }
+  alertArrival = a.arrivalTime ? todayAt(a.arrivalTime) : null;
+  if (alertArrival) lines.push(`도달 예상 ${a.arrivalTime} (${Math.max(0, Math.floor((alertArrival - new Date()) / 60000))}분 남음)`);
+  if (a.regions.length || a.waveHeightMeters > 0 || alertArrival) lines.push('아래 4번에서 출발 위치를 정하면 제때 도착할 수 있는지 알려 드려요.');
+  else lines.push('지도에 반영할 지역·높이·시각이 없어요.');
+  showAlertResult(lines.join('\n'));
+  if (route?.target) renderRoute(Number(levelInput.value));
+}
 routePickButton.addEventListener('click', () => setPicking(!picking));
 
 gl.enable(gl.DEPTH_TEST);

@@ -28,7 +28,7 @@ public class ShelterController {
 			Integer capacity, String address) {}
 
 	// 주소 앞부분으로 만든 지역 이름: "부산광역시", "경상북도 포항시"처럼 광역시는 시도만, 나머지는 시도 + 시군
-	private static final String COLUMNS = """
+	static final String COLUMNS = """
 			id, name,
 			CASE WHEN split_part(address, ' ', 1) LIKE '%광역시' THEN split_part(address, ' ', 1)
 			     ELSE split_part(address, ' ', 1) || ' ' || split_part(address, ' ', 2) END AS region,

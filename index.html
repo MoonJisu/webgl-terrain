@@ -68,6 +68,23 @@
       text-decoration: none; cursor: pointer; border: 1px solid #fed7aa; background: #fff; color: #c2410c;
     }
     .route-note { margin: 0; color: var(--muted); font-size: 11px; }
+    .alert-box { display: flex; flex-direction: column; gap: 6px; padding: 12px; border-radius: 10px; background: #fef2f2; border: 1px solid #fecaca; }
+    .alert-box .step-title { color: #b91c1c; }
+    .alert-box textarea {
+      width: 100%; min-height: 72px; padding: 8px 10px; font: inherit; font-size: 13px; resize: vertical;
+      border: 1px solid #fecaca; border-radius: 8px; background: #fff; color: var(--text); box-sizing: border-box;
+    }
+    .alert-actions { display: flex; gap: 6px; }
+    .alert-actions button {
+      flex: 1; padding: 8px; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; border-radius: 8px;
+      border: 1px solid #dc2626; background: #dc2626; color: #fff;
+    }
+    .alert-actions button.secondary { background: #fff; color: #b91c1c; }
+    .alert-actions button:disabled { opacity: 0.6; cursor: wait; }
+    #alert-result { font-size: 13px; white-space: pre-line; }
+    .route-verdict { display: block; margin-top: 6px; font-weight: 700; }
+    .route-verdict.ok { color: #15803d; }
+    .route-verdict.late { color: #b91c1c; }
     .cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
     .card { padding: 10px; border: 1px solid var(--border); border-radius: 8px; }
     .card b { display: block; font-size: 18px; }
@@ -168,6 +185,16 @@
       <h1>대피소 침수 시뮬레이터</h1>
       <p class="intro">바닷물이 차오르면 우리 지역 지진해일 대피소는 안전할까요? 지역을 고르고 수위를 올려 보세요.</p>
     </header>
+
+    <section class="alert-box">
+      <label class="step-title" for="alert-text">🚨 재난문자로 바로 설정</label>
+      <textarea id="alert-text" maxlength="1000" placeholder="받은 지진해일 재난문자를 붙여 넣으면 AI가 지역·예상 높이·도달 시각을 읽어 지도에 바로 반영해요."></textarea>
+      <div class="alert-actions">
+        <button type="button" id="alert-example" class="secondary">예시 문자 넣기</button>
+        <button type="button" id="alert-parse">AI로 해석하기</button>
+      </div>
+      <div id="alert-result" hidden></div>
+    </section>
 
     <section class="step">
       <label class="step-title" for="region"><span class="step-num">1</span>지역 선택</label>
