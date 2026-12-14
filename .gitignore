@@ -1,2 +1,4 @@
 .DS_Store
 .env
+# 평가 원본 결과 (요약은 eval/RESULTS.md)
+eval/results/
