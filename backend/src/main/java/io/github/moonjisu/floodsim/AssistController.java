@@ -53,10 +53,10 @@ public class AssistController {
 			- 대피소, 거리, 도보 시간은 반드시 도구 결과만 써. 기억이나 추측으로 지어내지 마.
 			- 사용자의 위치를 모르면 말한 장소를 search_place로 찾고, 장소도 없으면 어디에 있는지 짧게 물어봐.
 			- 수위는 사용자가 말한 해일 높이나 앱의 현재 수위를 써. 둘 다 0이면 해일 경보 기준으로 3m를 가정하고 그렇게 말해.
-			- 안전한 대피소 후보를 찾은 뒤, 가까운 후보 2~3곳의 도보 경로를 비교해서 가장 빨리 도착하는 곳을 골라.
+			- find_safe_shelters는 가까운 후보 3곳의 실제 도보 거리·시간까지 알려 줘. 그중 가장 빨리 도착하는 곳을 골라.
 			- 아이·노인·부상자와 함께라면 도보 시간을 1.5배로 잡아 판단해.
 			- 해일 도달까지 남은 시간이 있으면 도착 가능 여부를 판단하고, 늦을 것 같으면 가까운 튼튼한 건물 3층 이상으로 수직 대피를 안내해.
-			- 추천할 대피소를 정했으면 마지막에 show_on_map을 한 번 호출해.
+			- 추천할 대피소를 정했으면 show_on_map을 한 번 호출하고, 사용자에게 할 최종 답을 그 도구의 answer에 써. 이 호출로 대화가 끝나.
 			- 답은 한국어로, 위급한 사람이 읽기 쉽게 3~5문장으로 짧게. 가장 먼저 할 행동부터 말해.
 			""";
 
@@ -99,10 +99,23 @@ public class AssistController {
 				StopReason stop = response.stopReason().orElse(null);
 				if (StopReason.REFUSAL.equals(stop)) throw status(HttpStatus.UNPROCESSABLE_CONTENT, "이 질문에는 답할 수 없어요");
 				List<ToolUseBlock> calls = response.content().stream().flatMap(b -> b.toolUse().stream()).toList();
+				String text = response.content().stream().flatMap(b -> b.text().stream()).map(t -> t.text()).reduce("", (a, b) -> a + b).strip();
 				if (calls.isEmpty() || StopReason.MAX_TOKENS.equals(stop)) {
-					String reply = response.content().stream().flatMap(b -> b.text().stream()).map(t -> t.text())
-							.reduce("", (a, b) -> a + b).strip();
-					return new AssistResponse(reply.isEmpty() ? "답을 만들지 못했어요. 다시 질문해 주세요." : reply, shown[0]);
+					return new AssistResponse(text.isEmpty() ? "답을 만들지 못했어요. 다시 질문해 주세요." : text, shown[0]);
+				}
+				// 지도 표시 도구에 최종 답이 함께 실려 오므로, 도구 결과를 AI에게 돌려보내는 왕복(약 3~5초) 없이 끝냄
+				if (calls.stream().allMatch(c -> c.name().equals("show_on_map"))) {
+					String answer = text;
+					for (ToolUseBlock call : calls) {
+						Map<String, Object> in = call._input().convert(new TypeReference<Map<String, Object>>() {});
+						if (in.get("answer") instanceof String a && !a.isBlank()) answer = a.strip();
+						try {
+							runTool(call.name(), in, shown);
+						} catch (RuntimeException e) {
+							log.warn("도구 {} 실패", call.name(), e); // 지도 표시만 빠지고 답은 그대로 보여 줌
+						}
+					}
+					if (!answer.isEmpty()) return new AssistResponse(answer, shown[0]);
 				}
 				messages.add(response.toParam());
 				List<ContentBlockParam> results = new ArrayList<>();
@@ -160,14 +173,21 @@ public class AssistController {
 			}
 			case "find_safe_shelters" -> {
 				double lat = num(in, "lat"), lon = num(in, "lon"), level = num(in, "level");
-				List<NearShelter> list = shelters.nearest(lat, lon, level, 5);
+				List<NearShelter> list = shelters.nearest(lat, lon, level, 3);
 				if (list.isEmpty()) return "이 수위에서 안전한 대피소가 없어요";
-				StringBuilder s = new StringBuilder();
-				for (NearShelter n : list) {
-					s.append("id=%d %s (%s) 해발 %.0fm, 직선거리 %.0fm%s\n".formatted(n.id(), n.name(), n.region(), n.elevation(), n.distance(),
-							n.capacity() != null ? ", 수용 " + n.capacity() + "명" : ""));
-				}
-				return s.toString();
+				// 후보마다 도보 경로를 동시에 구해, AI가 경로 도구를 따로 부르는 왕복(한 번에 약 3초)을 없앰
+				return String.join("", list.parallelStream().map(n -> {
+					String walk;
+					try {
+						double[] r = walk(lat, lon, n.lat(), n.lon());
+						walk = "도보 %.0fm, 약 %.0f분 (보통 걸음)".formatted(r[0], Math.ceil(r[1] / 60));
+					} catch (RuntimeException e) {
+						log.warn("도보 경로 실패: {}", n.name(), e);
+						walk = "도보 경로를 구하지 못함";
+					}
+					return "id=%d %s (%s) 해발 %.0fm, 직선거리 %.0fm, %s%s\n".formatted(n.id(), n.name(), n.region(), n.elevation(), n.distance(), walk,
+							n.capacity() != null ? ", 수용 " + n.capacity() + "명" : "");
+				}).toList());
 			}
 			case "walking_route" -> {
 				Shelter t = shelter((long) num(in, "shelter_id"));
@@ -230,15 +250,16 @@ public class AssistController {
 	private static final List<Tool> TOOLS = List.of(
 			tool("search_place", "한국 안의 장소 이름(해변, 동네, 건물 등)을 위도·경도로 바꿔요. 결과가 여러 개면 문맥에 맞는 것을 골라요.",
 					Map.of("query", Map.of("type", "string", "description", "장소 이름, 예: 광안리 해수욕장"))),
-			tool("find_safe_shelters", "수위 level(m)에서도 안전한(물까지 1m 넘게 여유) 지진해일 대피소를 직선거리 가까운 순으로 5곳 찾아요.",
+			tool("find_safe_shelters", "수위 level(m)에서도 안전한(물까지 1m 넘게 여유) 지진해일 대피소를 직선거리 가까운 순으로 3곳 찾고, 각각 실제 도로로 걷는 거리·시간도 알려 줘요.",
 					Map.of("lat", Map.of("type", "number"), "lon", Map.of("type", "number"),
 							"level", Map.of("type", "number", "description", "해일·수위 높이 m"))),
-			tool("walking_route", "출발 위치에서 대피소(id)까지 실제 도로로 걷는 거리와 시간(보통 걸음 기준)을 구해요.",
+			tool("walking_route", "출발 위치에서 대피소(id)까지 실제 도로로 걷는 거리와 시간(보통 걸음 기준)을 구해요. find_safe_shelters 결과에 없는 대피소를 확인할 때만 써요.",
 					Map.of("from_lat", Map.of("type", "number"), "from_lon", Map.of("type", "number"),
 							"shelter_id", Map.of("type", "integer"))),
-			tool("show_on_map", "추천한 대피소와 출발 위치, 수위를 사용자 화면의 3D 지도에 표시해요. 추천을 정했을 때 한 번 호출해요.",
+			tool("show_on_map", "추천한 대피소와 출발 위치, 수위를 사용자 화면의 3D 지도에 표시해요. 추천을 정했을 때 한 번 호출하고, 사용자에게 보여 줄 최종 답을 answer에 담아요.",
 					Map.of("start_lat", Map.of("type", "number"), "start_lon", Map.of("type", "number"),
-							"shelter_id", Map.of("type", "integer"), "level", Map.of("type", "number"))));
+							"shelter_id", Map.of("type", "integer"), "level", Map.of("type", "number"),
+							"answer", Map.of("type", "string", "description", "사용자에게 보여 줄 최종 답 (한국어 3~5문장)"))));
 
 	private static Tool tool(String name, String description, Map<String, Object> properties) {
 		Tool.InputSchema.Properties.Builder props = Tool.InputSchema.Properties.builder();
