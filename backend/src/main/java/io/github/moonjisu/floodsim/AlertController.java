@@ -23,6 +23,8 @@ import com.anthropic.models.messages.StopReason;
 import com.anthropic.models.messages.StructuredMessageCreateParams;
 import com.fasterxml.jackson.annotation.JsonPropertyDescription;
 
+import jakarta.servlet.http.HttpServletRequest;
+
 // 재난문자를 Claude로 읽어 지역·예상 높이·도달 시각을 뽑아냄
 @RestController
 @CrossOrigin(origins = "http://localhost:8000") // shortcut: 개발 서버만 허용, 배포할 때 프론트 주소 추가
@@ -41,26 +43,37 @@ public class AlertController {
 			@JsonPropertyDescription("가장 이른 예상 도달 시각 24시간제 HH:mm, 문자에 없으면 빈 문자열") String arrivalTime,
 			@JsonPropertyDescription("시민이 할 일을 포함한 한 문장 한국어 요약") String summary) {}
 
+	private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(AlertController.class);
 	private final JdbcClient jdbc;
 	private final String apiKey;
+	private final RateLimiter limiter;
+	private final int perHour;
 	private AnthropicClient client; // 키가 있을 때 처음 요청에서 만듦 (키 없이도 서버·테스트는 뜨게)
 
-	public AlertController(JdbcClient jdbc, @Value("${ANTHROPIC_API_KEY:}") String apiKey) {
+	public AlertController(JdbcClient jdbc, @Value("${ANTHROPIC_API_KEY:}") String apiKey, RateLimiter limiter,
+			@Value("${floodsim.ai.alert-per-hour:60}") int perHour) {
 		this.jdbc = jdbc;
 		this.apiKey = apiKey;
+		this.limiter = limiter;
+		this.perHour = perHour;
 	}
 
 	// POST /api/alerts/parse {"text": "..."}
-	// shortcut: 호출 횟수 제한 없음, 공개 배포 전 IP별 제한 추가 (호출마다 비용 발생)
 	@PostMapping("/parse")
-	public ParsedAlert parse(@RequestBody AlertRequest request) {
+	public ParsedAlert parse(@RequestBody AlertRequest request, HttpServletRequest http) {
 		String text = request.text() == null ? "" : request.text().strip();
 		if (text.isEmpty()) throw status(HttpStatus.BAD_REQUEST, "재난문자 내용을 넣어 주세요");
 		if (text.length() > MAX_TEXT_LENGTH) throw status(HttpStatus.BAD_REQUEST, "재난문자는 " + MAX_TEXT_LENGTH + "자까지 넣을 수 있어요");
-		if (apiKey.isBlank()) throw status(HttpStatus.SERVICE_UNAVAILABLE, "서버에 ANTHROPIC_API_KEY가 설정되지 않았어요");
-
 		List<String> known = jdbc.sql("SELECT DISTINCT region FROM (SELECT " + ShelterController.COLUMNS + " FROM shelter) s ORDER BY region")
 				.query(String.class).list();
+		// 키가 없거나 호출 제한에 걸리면 AI 대신 규칙으로 읽음 (요금 없음)
+		if (apiKey.isBlank()) return AlertRules.parse(text, Set.copyOf(known));
+		try {
+			limiter.check(http, "alert", perHour);
+		} catch (ResponseStatusException e) {
+			return AlertRules.parse(text, Set.copyOf(known));
+		}
+
 		StructuredMessageCreateParams<ParsedAlert> params = MessageCreateParams.builder()
 				.model("claude-opus-5-5")
 				.maxTokens(2000L)
@@ -86,7 +99,8 @@ public class AlertController {
 					.text();
 			return clean(parsed, Set.copyOf(known));
 		} catch (AnthropicException e) {
-			throw status(HttpStatus.BAD_GATEWAY, "AI 서버 호출에 실패했어요. 잠시 뒤 다시 시도해 주세요");
+			log.warn("재난문자 AI 해석 실패, 규칙으로 대신 읽음", e);
+			return AlertRules.parse(text, Set.copyOf(known));
 		}
 	}
 

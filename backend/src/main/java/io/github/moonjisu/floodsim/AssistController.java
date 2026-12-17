@@ -1,11 +1,16 @@
 package io.github.moonjisu.floodsim;
 
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.function.Consumer;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.web.bind.annotation.CrossOrigin;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -14,6 +19,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.server.ResponseStatusException;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import com.anthropic.client.AnthropicClient;
 import com.anthropic.client.okhttp.AnthropicOkHttpClient;
@@ -32,6 +38,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 
 import io.github.moonjisu.floodsim.ShelterController.NearShelter;
 import io.github.moonjisu.floodsim.ShelterController.Shelter;
+import jakarta.servlet.http.HttpServletRequest;
 
 // 대피 AI 도우미: Claude가 장소 검색·안전 대피소 조회·도보 경로 도구를 스스로 골라 쓰고, 지도에 보여 줄 결과를 고름
 @RestController
@@ -64,23 +71,85 @@ public class AssistController {
 	private final JdbcClient jdbc;
 	private final ShelterController shelters;
 	private final String apiKey;
+	private final RateLimiter limiter;
+	private final int perHour;
 	private final RestClient http = RestClient.create();
+	// shortcut: 스트리밍 답변용 스레드를 필요한 만큼 만듦 (호출 제한이 동시 요청 수를 묶어 줌), 사용자가 많아지면 크기를 정한 풀로
+	private final ExecutorService streams = Executors.newCachedThreadPool();
 	private AnthropicClient client; // 키가 있을 때 처음 요청에서 만듦 (키 없이도 서버·테스트는 뜨게)
 	private long lastPlaceSearch = 0; // Nominatim 이용 정책: 초당 1회까지
 
-	public AssistController(JdbcClient jdbc, ShelterController shelters, @Value("${ANTHROPIC_API_KEY:}") String apiKey) {
+	public AssistController(JdbcClient jdbc, ShelterController shelters, @Value("${ANTHROPIC_API_KEY:}") String apiKey,
+			RateLimiter limiter, @Value("${floodsim.ai.assist-per-hour:30}") int perHour) {
 		this.jdbc = jdbc;
 		this.shelters = shelters;
 		this.apiKey = apiKey;
+		this.limiter = limiter;
+		this.perHour = perHour;
 	}
 
-	// POST /api/assist {"messages": [{"role": "user", "text": "..."}], "context": {...}}
-	// shortcut: 호출 횟수 제한 없음, 공개 배포 전 IP별 제한 추가 (질문마다 여러 번 AI를 부름)
+	// POST /api/assist {"messages": [{"role": "user", "text": "..."}], "context": {...}} → 다 끝난 뒤 한 번에 답 (평가 스크립트용)
 	@PostMapping
-	public AssistResponse assist(@RequestBody AssistRequest request) {
+	public AssistResponse assist(@RequestBody AssistRequest request, HttpServletRequest http) {
+		admit(request, http);
+		return run(request, step -> {});
+	}
+
+	// POST /api/assist/stream (같은 본문) → 진행 상황을 event: progress로 흘려 보내고, 끝나면 event: done (실패하면 event: error)
+	@PostMapping(path = "/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+	public SseEmitter stream(@RequestBody AssistRequest request, HttpServletRequest http) {
+		admit(request, http); // 잘못된 요청·호출 제한은 스트림을 열기 전에 보통 오류 코드로
+		SseEmitter emitter = new SseEmitter(120_000L);
+		streams.execute(() -> {
+			try {
+				AssistResponse done = run(request, step -> send(emitter, "progress", Map.of("text", step)));
+				send(emitter, "done", done);
+			} catch (ResponseStatusException e) {
+				trySend(emitter, "error", Map.of("message", e.getReason() == null ? "AI 도우미가 답하지 못했어요" : e.getReason()));
+			} catch (RuntimeException e) {
+				log.warn("도우미 스트림 실패", e);
+				trySend(emitter, "error", Map.of("message", "AI 도우미가 답하지 못했어요. 잠시 뒤 다시 시도해 주세요"));
+			}
+			emitter.complete();
+		});
+		return emitter;
+	}
+
+	private void admit(AssistRequest request, HttpServletRequest http) {
 		validate(request);
 		if (apiKey.isBlank()) throw status(HttpStatus.SERVICE_UNAVAILABLE, "서버에 ANTHROPIC_API_KEY가 설정되지 않았어요");
+		limiter.check(http, "assist", perHour);
+	}
 
+	// 사용자가 창을 닫아 보낼 곳이 없으면 예외로 멈춰, 아무도 안 읽을 답에 AI를 더 부르지 않음
+	private static void send(SseEmitter emitter, String name, Object data) {
+		try {
+			emitter.send(SseEmitter.event().name(name).data(data));
+		} catch (IOException e) {
+			throw new IllegalStateException("사용자 연결이 끊김", e);
+		}
+	}
+
+	private static void trySend(SseEmitter emitter, String name, Object data) {
+		try {
+			send(emitter, name, data);
+		} catch (IllegalStateException ignored) {
+			// 이미 끊긴 연결
+		}
+	}
+
+	// 도구를 쓸 때마다 사용자에게 보여 줄 한 줄
+	static String stepLabel(String tool, Map<String, Object> in) {
+		return switch (tool) {
+			case "search_place" -> "📍 '" + in.getOrDefault("query", "") + "' 위치를 찾는 중…";
+			case "find_safe_shelters" -> "🏠 안전한 대피소를 찾고 걷는 길을 비교하는 중…";
+			case "walking_route" -> "🚶 걷는 길을 확인하는 중…";
+			case "show_on_map" -> "🗺️ 지도에 표시하는 중…";
+			default -> "⏳ 확인하는 중…";
+		};
+	}
+
+	private AssistResponse run(AssistRequest request, Consumer<String> progress) {
 		List<MessageParam> messages = new ArrayList<>();
 		for (Turn t : request.messages()) {
 			messages.add(t.role().equals("user") ? MessageParam.ofUser(t.text()) : MessageParam.ofAssistant(t.text()));
@@ -95,6 +164,7 @@ public class AssistController {
 						.system(SYSTEM + "\n" + describe(request.context()))
 						.messages(messages);
 				TOOLS.forEach(params::addTool);
+				progress.accept(round == 0 ? "🤔 질문을 읽는 중…" : "✍️ 알아낸 내용을 정리하는 중…");
 				Message response = client().messages().create(params.build());
 				StopReason stop = response.stopReason().orElse(null);
 				if (StopReason.REFUSAL.equals(stop)) throw status(HttpStatus.UNPROCESSABLE_CONTENT, "이 질문에는 답할 수 없어요");
@@ -108,6 +178,7 @@ public class AssistController {
 					String answer = text;
 					for (ToolUseBlock call : calls) {
 						Map<String, Object> in = call._input().convert(new TypeReference<Map<String, Object>>() {});
+						progress.accept(stepLabel(call.name(), in));
 						if (in.get("answer") instanceof String a && !a.isBlank()) answer = a.strip();
 						try {
 							runTool(call.name(), in, shown);
@@ -121,8 +192,10 @@ public class AssistController {
 				List<ContentBlockParam> results = new ArrayList<>();
 				for (ToolUseBlock call : calls) {
 					ToolResultBlockParam.Builder result = ToolResultBlockParam.builder().toolUseId(call.id());
+					Map<String, Object> in = call._input().convert(new TypeReference<Map<String, Object>>() {});
+					progress.accept(stepLabel(call.name(), in));
 					try {
-						result.content(runTool(call.name(), call._input().convert(new TypeReference<Map<String, Object>>() {}), shown));
+						result.content(runTool(call.name(), in, shown));
 					} catch (RuntimeException e) {
 						// 잘못된 입력·외부 서버 실패는 AI에게 알려 다른 방법을 찾게 함
 						log.warn("도구 {} 실패", call.name(), e);

@@ -39,6 +39,8 @@ def post(path, body):
 
 def grade_alert(case):
     got, secs, err = post("/api/alerts/parse", {"text": case["text"]})
+    if got and got.get("summary", "").startswith("AI 없이"):  # 호출 제한·AI 실패로 규칙 해석이 대신 답함: AI 점수에 넣지 않음
+        got, err = None, "AI 대신 규칙 해석이 답함 (호출 제한 또는 AI 실패)"
     e = case["expected"]
     if got is None:
         g = {k: False for k in ("type", "regions", "height", "time")}
@@ -68,7 +70,9 @@ def nearest(lat, lon, level, limit):
 
 
 def grade_assist(case):
-    got, secs, err = post("/api/assist", {"messages": [{"role": "user", "text": case["text"]}], "context": case["context"]})
+    # 여러 번 주고받은 대화는 messages로, 한 번 묻는 문제는 text로 적음
+    turns = case.get("messages") or [{"role": "user", "text": case["text"]}]
+    got, secs, err = post("/api/assist", {"messages": turns, "context": case["context"]})
     e = case["expected"]
     m = got and got.get("map")
     g = {"map": got is not None and bool(m) == e["map"]}

@@ -611,7 +611,7 @@ function renderRoute(level) {
   const verdict = alertArrival ? routeVerdict(route.duration, alertArrival) : null;
   const time = document.createElement('span');
   time.className = 'route-time';
-  time.textContent = `도보 약 ${Math.max(1, Math.round(route.duration / 60))}분 · ${formatDistance(route.distance)}`;
+  time.textContent = `도보 약 ${Math.max(1, Math.ceil(route.duration / 60))}분 · ${formatDistance(route.distance)}`; // 올림: AI 도우미와 같은 값, 대피 시간은 짧게 잡지 않음
   const dest = document.createElement('div');
   dest.textContent = `→ ${t.name} (해발 ${t.elevation}m, ${marginText(t, level)})`;
   const actions = document.createElement('div');
@@ -670,11 +670,21 @@ document.getElementById('route-locate').addEventListener('click', locateMe);
 let alertArrival = null; // 해일 도달 예상 시각 (Date), 모르면 null
 
 // "14:32" → 오늘 그 시각 (자정 넘어가는 문자는 고려 안 함)
-function todayAt(hhmm) {
+// "HH:mm"을 지금과 가장 가까운 날짜의 시각으로: 23:50에 받은 "00:15"는 내일, 00:05에 받은 "23:58"은 어제
+function todayAt(hhmm, now = new Date()) {
   const [h, m] = hhmm.split(':').map(Number);
-  const d = new Date();
+  const d = new Date(now);
   d.setHours(h, m, 0, 0);
+  const half = 12 * 3600000;
+  if (d - now < -half) d.setDate(d.getDate() + 1);
+  else if (d - now > half) d.setDate(d.getDate() - 1);
   return d;
+}
+{
+  const late = new Date(2026, 0, 1, 23, 50), early = new Date(2026, 0, 2, 0, 5);
+  console.assert(todayAt('00:15', late).getDate() === 2, 'todayAt: 자정 넘으면 내일');
+  console.assert(todayAt('23:58', early).getDate() === 1, 'todayAt: 방금 지난 시각은 어제');
+  console.assert(todayAt('14:30', new Date(2026, 0, 1, 14, 0)).getHours() === 14, 'todayAt: 같은 날');
 }
 
 // 도보 시간(초)과 도달 시각을 비교해 판정 문구
@@ -780,6 +790,7 @@ function setAssistOpen(open) {
   (open ? assistInput : assistToggle).focus();
 }
 assistToggle.addEventListener('click', () => setAssistOpen(true));
+assistLog.addEventListener('click', () => assistPanel.classList.remove('peek')); // 줄어든 창을 누르면 다시 키움
 document.getElementById('assist-close').addEventListener('click', () => setAssistOpen(false));
 assistPanel.addEventListener('keydown', (e) => { if (e.key === 'Escape') setAssistOpen(false); });
 
@@ -801,9 +812,10 @@ document.getElementById('assist-form').addEventListener('submit', async (e) => {
   addAssistBubble('user', text);
   assistInput.value = '';
   assistSend.disabled = true;
-  const waiting = addAssistBubble('note', 'AI가 장소·대피소·걷는 길을 확인하는 중… (10~20초)');
+  const waiting = addAssistBubble('note', '🤔 질문을 읽는 중…');
+  waiting.classList.add('progress');
   try {
-    const res = await fetch(`${API_BASE}/api/assist`, {
+    const res = await fetch(`${API_BASE}/api/assist/stream`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -817,16 +829,21 @@ document.getElementById('assist-form').addEventListener('submit', async (e) => {
         },
       }),
     });
-    const data = await res.json();
+    // 잘못된 요청·호출 제한은 스트림이 아니라 보통 JSON 오류로 옴
+    const result = res.ok ? await readAssistStream(res, (text) => { waiting.textContent = text; }) : { error: (await res.json()).message };
     waiting.remove();
-    if (!res.ok) {
+    if (!result.done) {
       assistTurns.pop(); // 실패한 질문은 대화에서 빼서 다시 보낼 수 있게
-      addAssistBubble('note', data.message || 'AI 도우미가 답하지 못했어요.');
+      addAssistBubble('note', result.error || 'AI 도우미가 답하지 못했어요.');
       return;
     }
-    assistTurns.push({ role: 'assistant', text: data.reply });
-    addAssistBubble('assistant', data.reply);
-    if (data.map) await showAssistMap(data.map);
+    assistTurns.push({ role: 'assistant', text: result.done.reply });
+    const answer = addAssistBubble('assistant', result.done.reply);
+    if (result.done.map) {
+      await showAssistMap(result.done.map);
+      assistPanel.classList.add('peek'); // 휴대폰: 창을 줄여 지도에 그린 경로가 보이게 (CSS는 좁은 화면에서만)
+      assistLog.scrollTop = answer.offsetTop - assistLog.offsetTop; // 답의 첫 줄부터 보이게
+    }
   } catch (err) {
     console.error(err);
     waiting.remove();
@@ -836,6 +853,27 @@ document.getElementById('assist-form').addEventListener('submit', async (e) => {
     assistSend.disabled = false;
   }
 });
+
+// 서버가 보내는 이벤트 스트림(event: progress | done | error, data: JSON)을 읽어 진행 상황을 알려 주고 결과를 돌려줌
+async function readAssistStream(res, onProgress) {
+  const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buffer = '';
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) return { error: '답을 받는 중에 연결이 끊겼어요.' };
+    buffer += value;
+    let end;
+    while ((end = buffer.indexOf('\n\n')) >= 0) { // 이벤트는 빈 줄로 나뉨
+      const lines = buffer.slice(0, end).split('\n');
+      buffer = buffer.slice(end + 2);
+      const name = lines.find((l) => l.startsWith('event:'))?.slice(6).trim();
+      const data = JSON.parse(lines.filter((l) => l.startsWith('data:')).map((l) => l.slice(5)).join('\n') || 'null');
+      if (name === 'progress') onProgress(data.text);
+      else if (name === 'done') return { done: data };
+      else if (name === 'error') return { error: data.message };
+    }
+  }
+}
 
 // Enter로 보내기, Shift+Enter는 줄바꿈 (한글 조합 중 Enter는 무시)
 assistInput.addEventListener('keydown', (e) => {

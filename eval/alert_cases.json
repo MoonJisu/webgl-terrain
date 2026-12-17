@@ -58,5 +58,21 @@
   {"id": "A29", "tags": ["경보", "시각 없음"], "text": "[기상청] 삼척 해안 지진해일경보. 4m 이상의 높은 해일이 예상됩니다. 해안가에서 즉시 멀리, 높은 곳으로 대피하세요.",
    "expected": {"alertType": "지진해일 경보", "regions": ["강원특별자치도 삼척시"], "waveHeightMeters": 4, "arrivalTime": ""}},
   {"id": "A30", "tags": ["지진", "목록 밖 지역"], "text": "[기상청] 21:17 경기 화성시 서남서쪽 12km 지역 규모 3.1 지진 발생. 지진해일 우려 없음. 이용에 참고 바랍니다.",
-   "expected": {"alertType": "지진", "regions": [], "waveHeightMeters": 0, "arrivalTime": ""}}
+   "expected": {"alertType": "지진", "regions": [], "waveHeightMeters": 0, "arrivalTime": ""}},
+  {"id": "A31", "tags": ["어려움", "정정 문자"], "text": "[기상청] [정정] 앞서 보낸 울산 해안 지진해일주의보의 도달 예상 시각 14:20을 14:50으로 바로잡습니다. 예상 높이 0.5m.",
+   "expected": {"alertType": "지진해일 주의보", "regions": ["울산광역시"], "waveHeightMeters": 0.5, "arrivalTime": "14:50"}},
+  {"id": "A32", "tags": ["어려움", "발표 시각 함정"], "text": "[기상청] 14:10 발표한 부산 해안 지진해일주의보를 경보로 격상. 예상 높이 1.5~3m, 최초 도달 예상 14:48. 즉시 고지대로 대피하세요.",
+   "expected": {"alertType": "지진해일 경보", "regions": ["부산광역시"], "waveHeightMeters": 3, "arrivalTime": "14:48"}},
+  {"id": "A33", "tags": ["어려움", "오타·붙여 쓰기"], "text": "[영덕군]지진헤일주의보발령 영덕해안 예상높이0.8m 도달예상시각16시10분 해안가접근금지",
+   "expected": {"alertType": "지진해일 주의보", "regions": ["경상북도 영덕군"], "waveHeightMeters": 0.8, "arrivalTime": "16:10"}},
+  {"id": "A34", "tags": ["어려움", "거리 숫자 함정"], "text": "[기상청] 경주 해안 지진해일주의보. 최대 120cm 해일이 11:42경 도달 예상. 해안에서 500m 이상 떨어진 높은 곳으로 대피하세요.",
+   "expected": {"alertType": "지진해일 주의보", "regions": ["경상북도 경주시"], "waveHeightMeters": 1.2, "arrivalTime": "11:42"}},
+  {"id": "A35", "tags": ["어려움", "읍·면 이름"], "text": "[포항시청] 흥해읍·송라면 해안 지진해일경보. 예상 높이 1m, 도달 예상 07:55. 해안가 주민은 즉시 대피하세요.",
+   "expected": {"alertType": "지진해일 경보", "regions": ["경상북도 포항시"], "waveHeightMeters": 1, "arrivalTime": "07:55"}},
+  {"id": "A36", "tags": ["어려움", "시각 범위"], "text": "[기상청] 울진 해안 지진해일경보. 13:20~13:40 사이 최대 2m 해일 도달 예상. 즉시 높은 곳으로 대피하세요.",
+   "expected": {"alertType": "지진해일 경보", "regions": ["경상북도 울진군"], "waveHeightMeters": 2, "arrivalTime": "13:20"}},
+  {"id": "A37", "tags": ["어려움", "값 미정"], "text": "[기상청] 삼척·동해 해안 지진해일주의보. 도달 시각과 높이는 분석 중이며 추후 안내 예정입니다. 해안 접근을 금지합니다.",
+   "expected": {"alertType": "지진해일 주의보", "regions": ["강원특별자치도 삼척시", "강원특별자치도 동해시"], "waveHeightMeters": 0, "arrivalTime": ""}},
+  {"id": "A38", "tags": ["어려움", "영어·로마자 지명"], "text": "[KMA] Tsunami Advisory for Sokcho and Yangyang beaches. Expected height 0.5 m, ETA 19:05. Stay away from the coast.",
+   "expected": {"alertType": "지진해일 주의보", "regions": ["강원특별자치도 속초시", "강원특별자치도 양양군"], "waveHeightMeters": 0.5, "arrivalTime": "19:05"}}
 ]
