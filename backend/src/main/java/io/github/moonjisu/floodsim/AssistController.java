@@ -73,6 +73,7 @@ public class AssistController {
 	private final String apiKey;
 	private final RateLimiter limiter;
 	private final int perHour;
+	private final String routeUrl;
 	private final RestClient http = RestClient.create();
 	// shortcut: 스트리밍 답변용 스레드를 필요한 만큼 만듦 (호출 제한이 동시 요청 수를 묶어 줌), 사용자가 많아지면 크기를 정한 풀로
 	private final ExecutorService streams = Executors.newCachedThreadPool();
@@ -80,7 +81,9 @@ public class AssistController {
 	private long lastPlaceSearch = 0; // Nominatim 이용 정책: 초당 1회까지
 
 	public AssistController(JdbcClient jdbc, ShelterController shelters, @Value("${ANTHROPIC_API_KEY:}") String apiKey,
-			RateLimiter limiter, @Value("${floodsim.ai.assist-per-hour:30}") int perHour) {
+			RateLimiter limiter, @Value("${floodsim.ai.assist-per-hour:30}") int perHour,
+			@Value("${OSRM_URL:http://localhost:5001}") String routeUrl) {
+		this.routeUrl = routeUrl;
 		this.jdbc = jdbc;
 		this.shelters = shelters;
 		this.apiKey = apiKey;
@@ -299,13 +302,12 @@ public class AssistController {
 		return s.toString();
 	}
 
-	// 도보 경로 [거리 m, 시간 초] (프론트와 같은 공개 OSRM 서버)
-	// shortcut: 공개 데모 서버라 트래픽이 많은 서비스에는 못 씀, 정식 공개 전 자체 경로 서버로 교체
+	// 도보 경로 [거리 m, 시간 초] (프론트와 같은, 직접 띄운 OSRM 서버)
 	private double[] walk(double fromLat, double fromLon, double toLat, double toLon) {
 		if (!inRange(fromLat, fromLon)) throw new IllegalArgumentException("출발 위치 범위가 잘못됐어요");
 		Map<String, Object> data = http.get()
-				.uri("https://routing.openstreetmap.de/routed-foot/route/v1/foot/{a},{b};{c},{d}?overview=false", fromLon, fromLat, toLon, toLat)
-				.header("Accept-Encoding", "identity") // 이 서버의 deflate 응답은 자바 압축 해제와 맞지 않음 (ZipException)
+				.uri(routeUrl + "/route/v1/foot/{a},{b};{c},{d}?overview=false", fromLon, fromLat, toLon, toLat)
+				.header("Accept-Encoding", "identity") // OSRM의 deflate 응답은 자바 압축 해제와 맞지 않음 (ZipException)
 				.retrieve().body(new org.springframework.core.ParameterizedTypeReference<>() {});
 		if (data == null || !"Ok".equals(data.get("code")) || !(data.get("routes") instanceof List<?> routes) || routes.isEmpty()) {
 			throw new IllegalStateException("걸어서 가는 길을 찾지 못했어요");

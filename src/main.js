@@ -92,6 +92,8 @@ let toLonLat = (x, z) => ({ lon: 0, lat: 0 });  // 메시 좌표 → 위경도
 
 // 백엔드(매일 공공데이터 동기화)에서 받고, 서버가 꺼져 있으면 저장해 둔 파일로 대신
 const API_BASE = 'http://localhost:8080';
+// shortcut: 직접 띄운 도보 경로 서버(scripts/osrm.sh)의 개발 주소, 배포할 때 공개 주소로 바꿈
+const ROUTE_BASE = 'http://localhost:5001';
 let apiAvailable = false; // 처음에 API가 응답하지 않았으면 이후 요청도 브라우저에서 직접 계산
 async function loadShelters() {
   try {
@@ -522,10 +524,9 @@ function groundY(x, z) {
 }
 
 // 두 위경도 사이 도보 경로 (distance: m, duration: 초, path: [[lon, lat], ...]), 길이 없으면 null
-// shortcut: 공개 데모 서버라 트래픽이 많은 서비스에는 못 씀, 정식 공개 전 자체 경로 서버(pgRouting·OSRM)로 교체
 async function fetchWalkingRoute(a, b) {
   const res = await fetch(
-    `https://routing.openstreetmap.de/routed-foot/route/v1/foot/${a.lon},${a.lat};${b.lon},${b.lat}?overview=full&geometries=geojson`
+    `${ROUTE_BASE}/route/v1/foot/${a.lon},${a.lat};${b.lon},${b.lat}?overview=full&geometries=geojson`
   );
   if (!res.ok) throw new Error(`경로 서버 HTTP ${res.status}`);
   const data = await res.json();

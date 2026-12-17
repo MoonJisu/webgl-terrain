@@ -213,4 +213,4 @@ AI 요청은 한 사람(IP)당 한 시간에 재난문자 60번 · 도우미 30�
 - 위성사진: Esri World Imagery (Esri, Maxar, Earthstar Geographics)
 - 대피소: 행정안전부 지진해일 긴급대피장소
 - 장소 검색: [Nominatim](https://nominatim.org/) (OpenStreetMap)
-- 도보 경로: [OSRM](https://project-osrm.org/) (routing.openstreetmap.de) · © [OpenStreetMap](https://www.openstreetmap.org/copyright) 기여자
+- 도보 경로: 직접 띄운 [OSRM](https://project-osrm.org/) 서버 · © [OpenStreetMap](https://www.openstreetmap.org/copyright) 기여자

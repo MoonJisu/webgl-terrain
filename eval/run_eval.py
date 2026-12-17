@@ -7,6 +7,7 @@
 """
 import json
 import sys
+import os
 import time
 import urllib.error
 import urllib.parse
@@ -16,7 +17,7 @@ from pathlib import Path
 
 API = "http://localhost:8080"
 HERE = Path(__file__).parent
-WALK = "https://routing.openstreetmap.de/routed-foot/route/v1/foot/{},{};{},{}?overview=false"
+WALK = os.environ.get("OSRM_URL", "http://localhost:5001") + "/route/v1/foot/{},{};{},{}?overview=false"  # scripts/osrm.sh로 띄운 서버
 
 
 def call(method, url, body=None):

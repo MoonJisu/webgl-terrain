@@ -2,3 +2,5 @@
 .env
 # 평가 원본 결과 (요약은 eval/RESULTS.md)
 eval/results/
+# 직접 띄운 도보 경로 서버 데이터 (scripts/osrm.sh가 만듦)
+osrm-data/
