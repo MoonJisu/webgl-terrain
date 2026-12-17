@@ -5,7 +5,7 @@ import { perspective, multiply, normalize } from './render/mat4.js';
 import { createCamera } from './render/camera.js';
 import { createMarkers } from './render/markers.js';
 import { createRoute } from './render/route.js';
-import { shelterStatus, floodMask, floodedAreaKm2 } from './flood.js';
+import { shelterStatus, shelterStatusAt, floodMask, floodedAreaKm2, WARNING_MARGIN, REACH_METERS } from './flood.js';
 
 const canvas = document.getElementById('c');
 const gl = canvas.getContext('webgl2');
@@ -165,12 +165,16 @@ async function loadRegion(region) {
 
     // 잘라 낸 지형의 가운데가 원점 (terrain.js와 같은 중앙 정렬)
     const halfX = (w - 1) / 2, halfZ = (d - 1) / 2;
-    placed = projected.map((s) => ({ ...s, x: s.px - x0 - halfX, z: s.py - y0 - halfZ }));
+    placed = projected.map((s) => ({
+      ...s,
+      x: s.px - x0 - halfX,
+      z: s.py - y0 - halfZ,
+      y: tiles.heights[Math.round(s.py) * N + Math.round(s.px)] + 2, // 마커는 지면보다 살짝 위
+      col: Math.round(s.px) - x0,
+      row: Math.round(s.py) - y0,
+    }));
     console.assert(placed.every((s) => Math.abs(s.x) <= halfX && Math.abs(s.z) <= halfZ), `${region}: 잘라 낸 지형 밖 대피소`);
-    markers.setData(
-      new Float32Array(placed.flatMap((s) => [s.x, tiles.heights[Math.round(s.py) * N + Math.round(s.px)] + 2, s.z])), // 지면보다 살짝 위
-      new Float32Array(placed.map((s) => s.elevation))
-    );
+    markers.setData(new Float32Array(placed.flatMap((s) => [s.x, s.y, s.z])));
 
     toMesh = (lon, lat) => {
       const p = tiles.project(lon, lat);
@@ -211,10 +215,12 @@ const shelterList = document.getElementById('shelter-list');
 const STATUS_LABEL = { flooded: '침수', warning: '위험', safe: '안전' };
 const popup = document.getElementById('popup');
 let selectedIndex = -1; // placed 안에서 선택된 대피소 번호
+let statuses = []; // placed와 같은 순서의 상태, 수위가 바뀔 때 updateStats에서 다시 구함
 
 // 남은 높이를 사람이 읽기 쉬운 말로
-const marginText = (s, level) => {
+const marginText = (s, level, status) => {
   const m = s.elevation - level;
+  if (status === 'safe' && m <= WARNING_MARGIN) return '바닷물이 닿지 않는 곳'; // 수위보다 낮아도 산에 막힘
   return m > 0 ? `물까지 ${m.toFixed(1)}m 남음` : `${(-m).toFixed(1)}m 잠김`;
 };
 
@@ -236,6 +242,7 @@ async function findNearestSafe(s, level, limit = 3) {
       console.warn('가까운 대피소 API 실패, 브라우저에서 계산해요', err);
     }
   }
+  // shortcut: 백엔드 API와 이 대체 계산은 해발고도만 비교 (지도에 안 불러온 지역은 침수 범위를 몰라서), 다른 지역까지 침수 범위를 구하면 바꿈
   return allShelters
     .filter((t) => shelterStatus(t.elevation, level) === 'safe')
     .map((t) => ({ ...t, distance: distanceMeters(s, t) }))
@@ -258,16 +265,17 @@ const formatDistance = (m) => (m < 1000 ? `${Math.round(m)}m` : `${(m / 1000).to
 let nearest = null; // null: 필요 없음, 'loading', 또는 결과 배열
 let nearestKey = '';
 let nearestTimer = 0;
-function updateNearest(s, level) {
-  if (shelterStatus(s.elevation, level) === 'safe') {
+function updateNearest(s, level, status) {
+  if (status === 'safe') {
     nearest = null;
     nearestKey = '';
     return;
   }
   const key = `${s.lat},${s.lon}|${level}`;
   if (key === nearestKey) return;
+  // 수위만 바뀐 같은 대피소면 새 결과가 올 때까지 이전 목록을 그대로 둠 ("찾는 중…" 깜빡임 방지)
+  if (!nearestKey.startsWith(`${s.lat},${s.lon}|`) || !Array.isArray(nearest)) nearest = 'loading';
   nearestKey = key;
-  nearest = 'loading';
   clearTimeout(nearestTimer);
   nearestTimer = setTimeout(async () => {
     const result = await findNearestSafe(s, level);
@@ -314,11 +322,12 @@ function renderNearest() {
 
 function renderPopup(level) {
   const s = placed[selectedIndex];
-  updateNearest(s, level);
+  const status = statuses[selectedIndex];
+  updateNearest(s, level, status);
   const text = document.createElement('div');
   text.textContent =
     `${s.name}\n` +
-    `${STATUS_LABEL[shelterStatus(s.elevation, level)]} · ${marginText(s, level)}\n` +
+    `${STATUS_LABEL[status]} · ${marginText(s, level, status)}\n` +
     `해발 ${s.elevation}m` + (s.capacity ? ` · 수용 ${s.capacity.toLocaleString()}명` : '') +
     (s.address ? `\n${s.address}` : '');
   const links = document.createElement('div');
@@ -340,7 +349,7 @@ function renderList(level) {
     .map((s, i) => ({ s, i }))
     .sort((a, b) => a.s.elevation - b.s.elevation)
     .map(({ s, i }) => {
-      const status = shelterStatus(s.elevation, level);
+      const status = statuses[i];
       const li = document.createElement('li');
       const button = document.createElement('button');
       button.type = 'button';
@@ -354,7 +363,7 @@ function renderList(level) {
       const meta = document.createElement('span');
       meta.className = 'meta';
       meta.textContent =
-        `해발 ${s.elevation}m · ${marginText(s, level)}` +
+        `해발 ${s.elevation}m · ${marginText(s, level, status)}` +
         (s.capacity ? ` · 수용 ${s.capacity.toLocaleString()}명` : '') +
         (s.address ? ` · ${s.address}` : '');
       button.append(badge, name, meta);
@@ -386,7 +395,11 @@ function updateFloodMask(level) {
 function updateStats() {
   const level = Number(levelInput.value);
   levelOutput.textContent = `${level.toFixed(1)}m`;
-  const statuses = placed.map((s) => shelterStatus(s.elevation, level));
+  // 위험(1m 이내)까지 판정하려고 수위 + 1m에서 물이 닿는 범위를 따로 구함
+  const reach = floodMask(heights, terrainW, terrainD, ((level + WARNING_MARGIN) / metersPerPixel) * EXAGGERATION);
+  const radius = Math.max(2, Math.ceil(REACH_METERS / metersPerPixel));
+  statuses = placed.map((s) => shelterStatusAt(s.elevation, level, reach, terrainW, terrainD, s.col, s.row, radius));
+  markers.setStatus(new Float32Array(statuses.map((t) => ({ flooded: 0, warning: 1, safe: 2 })[t])));
   document.getElementById('stat-area').textContent =
     floodedAreaKm2(heights, updateFloodMask(level), metersPerPixel).toFixed(1);
   document.getElementById('stat-flooded').textContent = statuses.filter((s) => s === 'flooded').length;
@@ -441,7 +454,7 @@ const tooltip = document.getElementById('tooltip');
 canvas.addEventListener('pointermove', (e) => {
   const i = e.buttons || !lastViewProj
     ? -1
-    : markers.pick(lastViewProj, e.offsetX, e.offsetY, canvas.clientWidth, canvas.clientHeight);
+    : markers.pick(lastViewProj, e.offsetX, e.offsetY, canvas.clientWidth, canvas.clientHeight, isVisible);
   canvas.style.cursor = picking ? 'crosshair' : i >= 0 ? 'pointer' : '';
   tooltip.hidden = i < 0 || i === selectedIndex; // 선택된 곳은 팝업이 이미 보임
   if (tooltip.hidden) return;
@@ -461,7 +474,7 @@ canvas.addEventListener('click', (e) => {
     routeFrom(toLonLat(g.x, g.z));
     return;
   }
-  select(markers.pick(lastViewProj, e.offsetX, e.offsetY, canvas.clientWidth, canvas.clientHeight));
+  select(markers.pick(lastViewProj, e.offsetX, e.offsetY, canvas.clientWidth, canvas.clientHeight, isVisible));
   tooltip.hidden = true;
 });
 
@@ -484,6 +497,22 @@ function pickGround(m, sx, sy, width, height, radius = 12) {
     }
   return best;
 }
+
+// 마커가 산에 가려졌는지: 마커에서 카메라 쪽으로 한 칸씩 가며, 지형이 시선보다 높으면 가려진 것
+function isHidden(i) {
+  const s = placed[i], eye = camera.position;
+  const dx = eye[0] - s.x, dy = eye[1] - s.y, dz = eye[2] - s.z;
+  const len = Math.hypot(dx, dz);
+  const steps = Math.min(400, Math.ceil(len)); // 멀리 있으면 간격을 넓혀 400번까지만
+  for (let k = 3; k < steps; k++) { // 마커 바로 옆 비탈(2~3칸)은 건너뜀
+    const t = k / steps;
+    const ground = groundY(s.x + dx * t, s.z + dz * t);
+    if (ground === null) return false; // 지형 밖으로 나가면 더 가릴 게 없음
+    if (ground > s.y + dy * t + 0.5) return true;
+  }
+  return false;
+}
+const isVisible = (i) => !isHidden(i);
 
 // 메시 좌표의 지면 높이 (가장 가까운 격자점), 지형 밖이면 null
 function groundY(x, z) {
@@ -872,20 +901,27 @@ function frame(now) {
   gl.bindTexture(gl.TEXTURE_2D, imageryTexture);
   gl.drawElements(gl.TRIANGLES, indexCount, gl.UNSIGNED_INT, 0);
 
-  markers.draw(viewProj, levelMeters, selectedIndex);
+  markers.draw(viewProj, selectedIndex);
   routeLayer.draw(viewProj);
 
-  // 팝업이 선택한 마커를 따라다니게, 카메라 뒤로 가면 숨김
+  // 팝업이 선택한 마커를 따라다니게, 카메라 뒤로 가거나 산에 가려지면 숨김
   if (selectedIndex >= 0) {
     const p = markers.screenPosition(viewProj, selectedIndex, canvas.clientWidth, canvas.clientHeight);
-    popup.hidden = !p;
-    if (p) {
-      const rect = canvas.getBoundingClientRect();
-      popup.style.left = `${rect.left + p.x}px`;
-      popup.style.top = `${rect.top + p.y}px`;
-    }
+    popup.hidden = !p || isHidden(selectedIndex);
+    if (!popup.hidden) placePopup(p);
   }
 
   requestAnimationFrame(frame);
+}
+
+// 위에 자리가 없으면 마커 아래로, 좌우는 지도 밖으로 나가지 않게 (CSS #popup.below와 짝)
+function placePopup(p) {
+  const rect = canvas.getBoundingClientRect();
+  const half = popup.offsetWidth / 2, gap = 18, pad = 8;
+  const below = p.y - popup.offsetHeight - gap < pad && rect.height - p.y > p.y;
+  popup.classList.toggle('below', below);
+  const x = Math.min(Math.max(p.x, half + pad), rect.width - half - pad);
+  popup.style.left = `${rect.left + x}px`;
+  popup.style.top = `${rect.top + p.y}px`;
 }
 requestAnimationFrame(frame);

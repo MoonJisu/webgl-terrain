@@ -2,22 +2,20 @@ import { createProgram } from './shaders.js';
 
 const vertexSrc = `#version 300 es
 layout(location = 0) in vec3 aPosition;
-layout(location = 1) in float aElevation; // 대피소 해발고도 (m)
+layout(location = 1) in float aStatus; // 0 침수, 1 위험, 2 안전 (flood.js의 판정 결과)
 
 uniform mat4 uViewProj;
-uniform float uWaterLevel; // 수위 (m)
 uniform int uSelected;     // 선택된 마커 번호, 없으면 -1
-uniform float uPixelRatio; // 레티나에서도 같은 크기로 보이게
+uniform float uPointSize;  // 마커 크기 (화면 픽셀)
 
 out vec3 vColor;
 
 void main() {
-  float margin = aElevation - uWaterLevel; // 물이 닿기까지 남은 높이
-  vColor = margin <= 0.0 ? vec3(0.9, 0.2, 0.2)    // 침수
-         : margin <= 1.0 ? vec3(0.95, 0.8, 0.2)   // 위험 (1m 이내)
+  vColor = aStatus < 0.5 ? vec3(0.9, 0.2, 0.2)    // 침수
+         : aStatus < 1.5 ? vec3(0.95, 0.8, 0.2)   // 위험 (1m 이내)
          :                 vec3(0.2, 0.8, 0.3);   // 안전
   gl_Position = uViewProj * vec4(aPosition, 1.0);
-  gl_PointSize = (gl_VertexID == uSelected ? 26.0 : 16.0) * uPixelRatio;
+  gl_PointSize = (gl_VertexID == uSelected ? 1.6 : 1.0) * uPointSize;
 }`;
 
 const fragmentSrc = `#version 300 es
@@ -47,28 +45,33 @@ export function createMarkers(gl) {
   gl.bindVertexArray(null);
 
   const uViewProj = gl.getUniformLocation(program, 'uViewProj');
-  const uWaterLevel = gl.getUniformLocation(program, 'uWaterLevel');
   const uSelected = gl.getUniformLocation(program, 'uSelected');
-  const uPixelRatio = gl.getUniformLocation(program, 'uPixelRatio');
+  const uPointSize = gl.getUniformLocation(program, 'uPointSize');
+  // 손가락으로 누르는 화면은 마커와 누르는 범위를 키움
+  const touch = matchMedia('(pointer: coarse)');
+  const sizeCss = () => (touch.matches ? 24 : 16);
   let positions = new Float32Array(0);
   let count = 0;
 
-  // 지역이 바뀔 때 마커 위치(메시 좌표)와 해발고도(m)를 교체
-  function setData(newPositions, elevations) {
+  // 지역이 바뀔 때 마커 위치(메시 좌표)를 교체
+  function setData(newPositions) {
     positions = newPositions;
-    count = elevations.length;
-    [newPositions, elevations].forEach((data, i) => {
-      gl.bindBuffer(gl.ARRAY_BUFFER, buffers[i]);
-      gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
-    });
+    count = newPositions.length / 3;
+    gl.bindBuffer(gl.ARRAY_BUFFER, buffers[0]);
+    gl.bufferData(gl.ARRAY_BUFFER, newPositions, gl.STATIC_DRAW);
   }
 
-  function draw(viewProj, waterLevelMeters, selected = -1) {
+  // 수위가 바뀔 때 마커별 상태(0 침수, 1 위험, 2 안전)를 교체
+  function setStatus(statuses) {
+    gl.bindBuffer(gl.ARRAY_BUFFER, buffers[1]);
+    gl.bufferData(gl.ARRAY_BUFFER, statuses, gl.DYNAMIC_DRAW);
+  }
+
+  function draw(viewProj, selected = -1) {
     gl.useProgram(program);
     gl.uniformMatrix4fv(uViewProj, false, viewProj);
-    gl.uniform1f(uWaterLevel, waterLevelMeters);
     gl.uniform1i(uSelected, selected);
-    gl.uniform1f(uPixelRatio, devicePixelRatio);
+    gl.uniform1f(uPointSize, sizeCss() * devicePixelRatio);
     gl.bindVertexArray(vao);
     gl.drawArrays(gl.POINTS, 0, count);
   }
@@ -85,18 +88,17 @@ export function createMarkers(gl) {
     };
   }
 
-  // 화면 좌표(x, y)에서 radius 픽셀 안의 가장 가까운 마커 번호, 없으면 -1
-  // shortcut: 산에 가려진 마커도 선택됨, 마커가 많아지면 깊이까지 비교
-  function pick(viewProj, x, y, width, height, radius = 15) {
-    let best = -1, bestDist = radius;
+  // 화면 좌표(x, y)에서 마커 크기만큼 안의 가장 가까운 마커 번호, 없으면 -1 (visible(i)가 false인 가려진 마커는 제외)
+  function pick(viewProj, x, y, width, height, visible = () => true) {
+    let best = -1, bestDist = sizeCss() * 0.6 + 6; // 마커 반지름보다 조금 넉넉하게
     for (let i = 0; i < count; i++) {
       const p = screenPosition(viewProj, i, width, height);
       if (!p) continue;
       const d = Math.hypot(p.x - x, p.y - y);
-      if (d < bestDist) { bestDist = d; best = i; }
+      if (d < bestDist && visible(i)) { bestDist = d; best = i; } // 가림 검사는 가까운 후보만 (비용이 큼)
     }
     return best;
   }
 
-  return { setData, draw, pick, screenPosition };
+  return { setData, setStatus, draw, pick, screenPosition };
 }

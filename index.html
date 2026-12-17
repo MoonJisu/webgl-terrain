@@ -188,6 +188,7 @@
       background: #fff; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25); font-size: 13px; white-space: pre-line;
       transform: translate(-50%, calc(-100% - 18px)); /* 마커 위에 표시 */
     }
+    #popup.below { transform: translate(-50%, 18px); } /* 화면 위쪽 마커는 아래에 표시 (main.js placePopup) */
     #popup::first-line { font-weight: 700; font-size: 14px; }
     .popup-nearest { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--border); white-space: normal; }
     .popup-nearest-title { margin-bottom: 4px; color: var(--muted); font-size: 12px; font-weight: 600; }

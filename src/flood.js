@@ -1,9 +1,22 @@
-export const WARNING_MARGIN = 1; // m, markers.js 셰이더의 1.0과 같아야 함
+export const WARNING_MARGIN = 1; // m
 
 // 대피소 상태: 'flooded' | 'warning' | 'safe'
 export function shelterStatus(elevation, level) {
   const margin = elevation - level;
   return margin <= 0 ? 'flooded' : margin <= WARNING_MARGIN ? 'warning' : 'safe';
+}
+
+// 바닷물이 대피소 근처까지 올 수 있을 때만 해발고도로 판정, 산에 막혀 물이 못 오면 수위와 상관없이 안전
+// reachMask: 수위 + WARNING_MARGIN으로 구한 floodMask, (col, row): 대피소가 있는 칸
+// 고도 데이터가 거칠어 해안 절벽처럼 보이기도 하므로, 물이 radius칸 안까지만 와도 해발고도로 판정 (잘못 "안전"이라고 하지 않게 넉넉히)
+export const REACH_METERS = 300; // main.js에서 칸 수로 바꿔 radius로 넘김
+export function shelterStatusAt(elevation, level, reachMask, w, d, col, row, radius = 2) {
+  for (let dz = -radius; dz <= radius; dz++)
+    for (let dx = -radius; dx <= radius; dx++) {
+      const c = col + dx, r = row + dz;
+      if (c >= 0 && r >= 0 && c < w && r < d && reachMask[r * w + c]) return shelterStatus(elevation, level);
+    }
+  return 'safe';
 }
 
 // 물에 잠기는 칸 표시 (1 = 물): 원래 바다(높이 0 이하)에서 출발해, 수위 이하인 칸을 따라 상하좌우로 번져 나감
@@ -73,4 +86,8 @@ console.assert(floodMask(new Float32Array([0, 1, 1, 1]), 2, 2, 2).join('') === '
 // 잠긴 평야 속 한 칸짜리 높은 점은 메움, 바다 속 섬은 그대로
 console.assert(floodMask(new Float32Array([0, 1, 1, 1, 0, 1, 9, 1, 0, 1, 1, 1]), 4, 3, 2).join('') === '111111111111', 'floodMask: 평야 속 점 메움');
 console.assert(floodMask(new Float32Array([0, 0, 0, 0, 9, 0, 0, 0, 0]), 3, 3, 2).join('') === '111101111', 'floodMask: 바다 속 섬은 남김');
+// 분지(5번 칸)의 대피소는 해발이 수위보다 낮아도 물이 못 와서 안전, 바닷가(1번 칸)는 그대로 침수
+const reach = floodMask(new Float32Array([0, 0.5, 5, 5, 5, 0.5, 5]), 7, 1, 3);
+console.assert(shelterStatusAt(0.5, 2, reach, 7, 1, 1, 0) === 'flooded', 'shelterStatusAt: 바닷가 침수');
+console.assert(shelterStatusAt(0.5, 2, reach, 7, 1, 5, 0) === 'safe', 'shelterStatusAt: 산 너머 분지 안전');
 console.assert(floodedAreaKm2(testHeights, floodMask(testHeights, 4, 1, 2), 1000) === 1, 'area: 이어진 땅만');
